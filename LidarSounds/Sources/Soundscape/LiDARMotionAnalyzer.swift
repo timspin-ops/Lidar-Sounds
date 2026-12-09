@@ -12,6 +12,7 @@ final class LiDARMotionAnalyzer {
     private let lock = NSLock()
     private var previousDepths: [Float] = []
     private var heatmapBuffer: [Float]
+    private var terrainBuffer: [Float]
     private var lastTimestamp: TimeInterval?
 
     private var smoothedSpeed: Float = 0
@@ -44,6 +45,7 @@ final class LiDARMotionAnalyzer {
     init() {
         let count = gridWidth * gridHeight
         self.heatmapBuffer = [Float](repeating: 0, count: count)
+        self.terrainBuffer = [Float](repeating: 0, count: count)
         self.signalHistory = [Float](repeating: 0, count: fftSize)
         self.dtHistory = [Float](repeating: 1.0 / 30.0, count: fftSize)
         self.dftSetup = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(fftSize), .FORWARD)
@@ -60,6 +62,7 @@ final class LiDARMotionAnalyzer {
         defer { lock.unlock() }
         previousDepths.removeAll(keepingCapacity: true)
         heatmapBuffer = [Float](repeating: 0, count: gridWidth * gridHeight)
+        terrainBuffer = [Float](repeating: 0, count: gridWidth * gridHeight)
         lastTimestamp = nil
         smoothedSpeed = 0
         smoothedMagnitude = 0
@@ -257,6 +260,12 @@ final class LiDARMotionAnalyzer {
                 let rate: Float = cellActivity > prevHeat ? 0.55 : 0.22
                 heatmapBuffer[idx] = prevHeat + (cellActivity - prevHeat) * rate
             }
+
+            if idx < terrainBuffer.count {
+                // Closer LiDAR surfaces rise higher into 3D mountain/terrain peaks (0.25m...4.2m -> 1...0)
+                let elev: Float = curr > 0.08 ? max(0, min(1, 1.0 - (curr - 0.25) / 3.95)) : 0
+                terrainBuffer[idx] += (elev - terrainBuffer[idx]) * 0.25
+            }
         }
 
         let normFactor = Float(max(1, validCells))
@@ -354,7 +363,8 @@ final class LiDARMotionAnalyzer {
             zones: zoneMap,
             heatmapWidth: gridWidth,
             heatmapHeight: gridHeight,
-            heatmap: heatmapBuffer
+            heatmap: heatmapBuffer,
+            depthTerrain: terrainBuffer
         )
     }
 

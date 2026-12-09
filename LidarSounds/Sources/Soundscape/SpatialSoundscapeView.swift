@@ -16,6 +16,7 @@ struct SpatialSoundscapeView: View {
 
     @State private var consoleExpanded = false
     @State private var showModeStrip = false
+    @State private var terrainStyle: TerrainVisualStyle = .mountains
     @State private var activeTab: ConsoleTab = .synth
 
     var body: some View {
@@ -125,6 +126,20 @@ struct SpatialSoundscapeView: View {
                     }
                 }
 
+                // 1b. LiDAR 3D Terrain (Mountains / Waves / Digital Terrain)
+                if terrainStyle != .off {
+                    drawLiDARTerrain(
+                        context: &context,
+                        size: size,
+                        time: t,
+                        motion: motion,
+                        expr: engine.expressionState,
+                        samples: engine.waveformSamples,
+                        level: audioLevel,
+                        style: terrainStyle
+                    )
+                }
+
                 // 2. Living Energy Orb (all non-expression modes) + mode-specific spatial HUD
                 if engine.mode != .expression {
                     drawEnergyOrb(
@@ -162,6 +177,163 @@ struct SpatialSoundscapeView: View {
             }
         }
         .allowsHitTesting(false)
+    }
+
+    private func drawLiDARTerrain(
+        context: inout GraphicsContext,
+        size: CGSize,
+        time: TimeInterval,
+        motion: MotionAnalysisSnapshot,
+        expr: ExpressionState,
+        samples: [Float],
+        level: Float,
+        style: TerrainVisualStyle
+    ) {
+        let gCols = 16
+        let gRows = 10
+        let mW = max(1, motion.heatmapWidth)
+        let mH = max(1, motion.heatmapHeight)
+        let hasDepth = motion.depthTerrain.count == mW * mH && motion.depthTerrain.contains { $0 > 0.02 }
+        let hasHeat = motion.heatmap.count == mW * mH
+        let lvl = Double(level)
+        let mouthRes = Double(expr.mouthOpenAmount)
+        let yawShift = CGFloat(expr.headTilt * 36 + motion.motionDirection.x * 22)
+        let pitchShift = CGFloat(expr.browRaiseAmount * 14 - expr.frownAmount * 10)
+        let horizonY = size.height * (consoleExpanded ? 0.30 : 0.44) + pitchShift
+        let depthSpan = size.height * (consoleExpanded ? 0.24 : 0.40)
+
+        // Precompute projected 2D grid points + normalized elevation (0...1)
+        var pts = Array(repeating: Array(repeating: CGPoint.zero, count: gCols), count: gRows)
+        var elevs = Array(repeating: Array(repeating: Double(0), count: gCols), count: gRows)
+
+        for r in 0..<gRows {
+            let depthFrac = Double(r) / Double(gRows - 1) // 0 = far horizon, 1 = foreground
+            let persp = 0.48 + 0.62 * depthFrac
+            let rowWidth = size.width * CGFloat(persp)
+            let rowCenterX = size.width * 0.5 + yawShift * CGFloat(1.0 - depthFrac)
+            let baseY = horizonY + depthSpan * CGFloat(pow(depthFrac, 1.35))
+
+            for c in 0..<gCols {
+                let colFrac = Double(c) / Double(gCols - 1)
+                let srcX = min(mW - 1, Int(colFrac * Double(mW - 1)))
+                let srcY = min(mH - 1, Int(depthFrac * Double(mH - 1)))
+                let srcIdx = srcY * mW + srcX
+
+                let realElev = hasDepth ? Double(motion.depthTerrain[srcIdx]) : 0.0
+                let heatBoost = hasHeat ? Double(motion.heatmap[srcIdx]) * 0.55 : 0.0
+                let sIdx = samples.isEmpty ? 0 : ((c * 4 + r) % samples.count)
+                let waveSample = samples.isEmpty ? 0.0 : Double(samples[sIdx])
+
+                let procedural: Double
+                switch style {
+                case .waves:
+                    procedural = 0.35 + 0.28 * sin(colFrac * 6.5 + time * 1.8 - depthFrac * 4.0)
+                        + 0.16 * cos(depthFrac * 5.0 - time * 1.2)
+                case .mountains, .digitalTerrain, .off:
+                    procedural = 0.28 + 0.24 * sin(colFrac * 5.2 + depthFrac * 3.1 + time * 0.35)
+                        * cos(colFrac * 3.4 - depthFrac * 2.4)
+                }
+
+                let baseH = hasDepth ? (realElev * 0.78 + procedural * 0.22) : procedural
+                let resLift = waveSample * (0.28 + 0.42 * lvl + 0.35 * mouthRes)
+                let h = max(0.0, min(1.25, baseH + heatBoost + resLift * (0.4 + 0.6 * sin(colFrac * .pi))))
+
+                let x = rowCenterX + (CGFloat(colFrac) - 0.5) * rowWidth
+                let maxLift = size.height * (style == .waves ? 0.085 : 0.125) * CGFloat(0.6 + 0.4 * depthFrac)
+                let y = baseY - CGFloat(h) * maxLift
+                pts[r][c] = CGPoint(x: x, y: y)
+                elevs[r][c] = h
+            }
+        }
+
+        switch style {
+        case .mountains:
+            for r in 0..<gRows {
+                var ridge = Path()
+                for c in 0..<gCols {
+                    if c == 0 { ridge.move(to: pts[r][c]) } else { ridge.addLine(to: pts[r][c]) }
+                }
+                var fillPath = ridge
+                let lastPt = pts[r][gCols - 1]
+                let firstPt = pts[r][0]
+                fillPath.addLine(to: CGPoint(x: lastPt.x, y: size.height))
+                fillPath.addLine(to: CGPoint(x: firstPt.x, y: size.height))
+                fillPath.closeSubpath()
+
+                let alpha = 0.26 + 0.54 * Double(r) / Double(gRows - 1)
+                context.fill(fillPath, with: .color(Color(red: 0.015, green: 0.02, blue: 0.05).opacity(0.55)))
+                context.stroke(
+                    ridge,
+                    with: .linearGradient(
+                        Gradient(colors: [
+                            Color.cyan.opacity(alpha),
+                            Color(red: 0.62, green: 0.36, blue: 0.98).opacity(alpha),
+                            Color(red: 0.98, green: 0.74, blue: 0.20).opacity(alpha)
+                        ]),
+                        startPoint: firstPt,
+                        endPoint: lastPt
+                    ),
+                    lineWidth: 1.4 + CGFloat(lvl) * 0.9
+                )
+            }
+
+        case .waves:
+            for r in 0..<gRows {
+                var ribbon = Path()
+                for c in 0..<gCols {
+                    if c == 0 { ribbon.move(to: pts[r][c]) } else { ribbon.addLine(to: pts[r][c]) }
+                }
+                let alpha = 0.24 + 0.62 * Double(r) / Double(gRows - 1)
+                context.stroke(
+                    ribbon,
+                    with: .linearGradient(
+                        Gradient(colors: [
+                            Color(red: 0.14, green: 0.92, blue: 1.0).opacity(alpha),
+                            Color(red: 0.45, green: 0.55, blue: 1.0).opacity(alpha),
+                            Color(red: 0.85, green: 0.38, blue: 1.0).opacity(alpha)
+                        ]),
+                        startPoint: pts[r][0],
+                        endPoint: pts[r][gCols - 1]
+                    ),
+                    lineWidth: 1.8 + CGFloat(lvl) * 1.1
+                )
+            }
+
+        case .digitalTerrain:
+            var mesh = Path()
+            for r in 0..<gRows {
+                for c in 0..<gCols {
+                    if c + 1 < gCols {
+                        mesh.move(to: pts[r][c])
+                        mesh.addLine(to: pts[r][c + 1])
+                    }
+                    if r + 1 < gRows {
+                        mesh.move(to: pts[r][c])
+                        mesh.addLine(to: pts[r + 1][c])
+                    }
+                }
+            }
+            context.stroke(mesh, with: .color(Color.cyan.opacity(0.30 + 0.22 * lvl)), lineWidth: 0.9)
+
+            for r in 0..<gRows {
+                for c in 0..<gCols {
+                    let h = elevs[r][c]
+                    guard h > 0.35 else { continue }
+                    let p = pts[r][c]
+                    let dotR = CGFloat(1.6 + min(1.0, h) * 2.0)
+                    let dotColor: Color = h > 0.72
+                        ? Color(red: 0.98, green: 0.74, blue: 0.20)
+                        : (h > 0.52 ? Color(red: 0.66, green: 0.40, blue: 1.0) : .cyan)
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: p.x - dotR, y: p.y - dotR, width: dotR * 2, height: dotR * 2)),
+                        with: .color(dotColor.opacity(0.85))
+                    )
+                }
+            }
+
+        case .off:
+            break
+        }
     }
 
     private func drawEnergyOrb(
@@ -616,6 +788,19 @@ struct SpatialSoundscapeView: View {
             .overlay(Capsule().stroke(Color.cyan.opacity(0.28), lineWidth: 0.7))
 
             Spacer()
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    terrainStyle = terrainStyle.next
+                }
+            } label: {
+                Image(systemName: terrainStyle.iconName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(terrainStyle == .off ? .white.opacity(0.55) : .cyan)
+                    .frame(width: 34, height: 34)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().stroke(terrainStyle == .off ? Color.white.opacity(0.22) : Color.cyan.opacity(0.45), lineWidth: 0.7))
+            }
 
             Button {
                 engine.showCameraFeed.toggle()

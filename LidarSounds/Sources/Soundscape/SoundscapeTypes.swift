@@ -47,6 +47,30 @@ enum SoundscapeMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum TerrainVisualStyle: String, CaseIterable, Identifiable, Sendable {
+    case mountains = "Mountains"
+    case waves = "Waves"
+    case digitalTerrain = "Terrain"
+    case off = "Orb Only"
+
+    var id: String { rawValue }
+
+    var iconName: String {
+        switch self {
+        case .mountains: return "mountain.2.fill"
+        case .waves: return "water.waves"
+        case .digitalTerrain: return "square.grid.3x3.topleft.filled"
+        case .off: return "circle.dashed"
+        }
+    }
+
+    var next: TerrainVisualStyle {
+        let all = Self.allCases
+        let idx = all.firstIndex(of: self) ?? 0
+        return all[(idx + 1) % all.count]
+    }
+}
+
 enum ExpressionCameraSource: String, CaseIterable, Identifiable, Sendable {
     case frontTrueDepth = "TrueDepth Face"
     case rearPerson = "Point at Person"
@@ -732,4 +756,5 @@ struct MotionAnalysisSnapshot: Equatable, Sendable {
     var heatmapWidth: Int = gridWidth
     var heatmapHeight: Int = gridHeight
     var heatmap: [Float] = Array(repeating: 0, count: gridWidth * gridHeight)
+    var depthTerrain: [Float] = Array(repeating: 0, count: gridWidth * gridHeight)
 }
