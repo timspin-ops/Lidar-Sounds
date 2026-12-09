@@ -1,0 +1,98 @@
+name: Deploy to TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      marketing_version:
+        description: "Marketing version (e.g. 1.0.0)"
+        required: false
+        default: "1.0.0"
+      bundle_id:
+        description: "Bundle ID registered in App Store Connect"
+        required: false
+        default: "com.timspinops.lidarsounds"
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  archive-and-upload:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Prepare App Store Connect API Key & ExportOptions
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          KEY_PATH="$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+          if echo "$ASC_KEY_P8_BASE64" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "$ASC_KEY_P8_BASE64" > "$KEY_PATH"
+          else
+            echo "$ASC_KEY_P8_BASE64" | base64 --decode > "$KEY_PATH"
+          fi
+          chmod 600 "$KEY_PATH"
+          echo "ASC_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+          python3 -c "
+          import os, plistlib
+          with open('ExportOptions.plist', 'rb') as f:
+              data = plistlib.load(f)
+          data['teamID'] = os.environ['APPLE_TEAM_ID'].strip()
+          with open('$RUNNER_TEMP/asc/ExportOptions.plist', 'wb') as f:
+              plistlib.dump(data, f)
+          "
+
+      - name: Archive LidarSounds
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          MARKETING_VER="${{ github.event.inputs.marketing_version }}"
+          MARKETING_VER="${MARKETING_VER:-1.0.0}"
+          BUNDLE_ID="${{ github.event.inputs.bundle_id }}"
+          BUNDLE_ID="${BUNDLE_ID:-com.timspinops.lidarsounds}"
+          BUILD_NUM="${{ github.run_number }}"
+
+          xcodebuild archive \
+            -project LidarSounds.xcodeproj \
+            -scheme LidarSounds \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/LidarSounds.xcarchive" \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="$MARKETING_VER" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUM"
+
+      - name: Cloud Sign & Upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/LidarSounds.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/asc/ExportOptions.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Clean up API key
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/asc"
