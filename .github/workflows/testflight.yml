@@ -61,7 +61,7 @@ jobs:
             echo "APPLE_TEAM_ID_CLEAN=$APPLE_TEAM_ID_CLEAN"
           } >> "$GITHUB_ENV"
 
-          python3 -c "
+          APPLE_TEAM_ID_CLEAN="$APPLE_TEAM_ID_CLEAN" python3 -c "
           import os, plistlib
           with open('ExportOptions.plist', 'rb') as f:
               data = plistlib.load(f)
