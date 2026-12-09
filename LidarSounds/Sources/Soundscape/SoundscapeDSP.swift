@@ -156,9 +156,12 @@ private final class SynthVoiceDSP {
     private var lfoPhase: Float = 0
     private var bellStrikeEnv: Float = 0
 
-    // SVF filter states
-    private var svfLow: Float = 0
-    private var svfBand: Float = 0
+    // 4-pole analog ladder filter states
+    private var lad0: Float = 0
+    private var lad1: Float = 0
+    private var lad2: Float = 0
+    private var lad3: Float = 0
+    private var driftPhase: Float = 0
 
     // 3 parallel bandpass resonators for Choir formants
     private var f0Low: Float = 0, f0Band: Float = 0
@@ -257,13 +260,25 @@ private final class SynthVoiceDSP {
 
     @inline(__always)
     private func svfLowpass(_ input: Float, cutoffHz: Float, resonance: Float) -> Float {
-        let clampedCut = max(55.0, min(sampleRate * 0.42, cutoffHz))
-        let f = 2.0 * sinf(Float.pi * clampedCut * invSampleRate)
-        let q = max(0.15, 1.0 - max(0, min(0.88, resonance)) * 0.85)
-        svfLow += f * svfBand
-        let high = input - svfLow - q * svfBand
-        svfBand += f * high
-        return svfLow
+        let clampedCut = max(55.0, min(11500.0, cutoffHz))
+        let g = min(0.72, 1.0 - expf(-2.0 * Float.pi * clampedCut * (invSampleRate * 0.5)))
+        let k = max(0.0, min(0.85, resonance)) * 3.2
+
+        for _ in 0..<2 {
+            let driven = tanhf((input * 1.15) - k * (lad3 - input * 0.22))
+            lad0 += g * (driven - lad0)
+            lad1 += g * (lad0 - lad1)
+            lad2 += g * (lad1 - lad2)
+            lad3 += g * (lad2 - lad3)
+        }
+
+        if !lad3.isFinite {
+            lad0 = 0
+            lad1 = 0
+            lad2 = 0
+            lad3 = 0
+        }
+        return lad3 * (1.0 + k * 0.14)
     }
 
     private func triggerStrike(strength: Float) {
@@ -303,11 +318,13 @@ private final class SynthVoiceDSP {
         smoothTimbre += (max(0.0, min(1.0, target.timbre)) - smoothTimbre) * 0.0012
         smoothPan += (max(-1.0, min(1.0, target.pan)) - smoothPan) * 0.0012
 
-        // Vibrato + slow LFO
+        // Vibrato + slow LFO + subtle analog drift
         vibratoPhase += target.vibratoRateHz * invSampleRate
         if vibratoPhase >= 1.0 { vibratoPhase -= 1.0 }
         lfoPhase += 0.23 * invSampleRate
         if lfoPhase >= 1.0 { lfoPhase -= 1.0 }
+        driftPhase += 0.11 * invSampleRate
+        if driftPhase >= 1.0 { driftPhase -= 1.0 }
 
         let vibSemi = sinf(vibratoPhase * 2.0 * Float.pi) * target.vibratoDepth * 0.65
         let freq = max(24.0, min(4000.0, smoothFreq * powf(2.0, vibSemi / 12.0)))
@@ -320,16 +337,27 @@ private final class SynthVoiceDSP {
 
         switch target.engine {
         case .analogSynth:
-            phase1 += dt * 1.0045
+            let drift = sinf(driftPhase * 2.0 * Float.pi) * 0.0009
+            phase1 += dt * (1.0055 - drift)
             if phase1 >= 1.0 { phase1 -= 1.0 }
             phase2 += dt * 0.5
             if phase2 >= 1.0 { phase2 -= 1.0 }
 
             let saw0 = (2.0 * phase0 - 1.0) - polyBLEP(t: phase0, dt: dt)
-            let saw1 = (2.0 * phase1 - 1.0) - polyBLEP(t: phase1, dt: dt * 1.0045)
-            let subSq: Float = phase2 < 0.5 ? 1.0 : -1.0
-            let mix = 0.42 * saw0 + 0.42 * saw1 + 0.24 * subSq * (0.3 + smoothTimbre * 0.7)
-            raw = svfLowpass(mix, cutoffHz: smoothCutoff, resonance: target.resonance)
+            let saw1 = (2.0 * phase1 - 1.0) - polyBLEP(t: phase1, dt: dt * (1.0055 - drift))
+
+            let pw = 0.35 + 0.25 * sinf(lfoPhase * 2.0 * Float.pi)
+            let pShifted = (phase0 + pw) >= 1.0 ? (phase0 + pw - 1.0) : (phase0 + pw)
+            var pwm: Float = phase0 < pw ? 1.0 : -1.0
+            pwm += polyBLEP(t: phase0, dt: dt)
+            pwm -= polyBLEP(t: pShifted, dt: dt)
+
+            let subSin = sinf(phase2 * 2.0 * Float.pi)
+            let subTri = 1.0 - 4.0 * fabsf(phase2 - 0.5)
+            let sub = subSin * 0.65 + subTri * 0.35
+
+            let mix = 0.36 * saw0 + 0.36 * saw1 + 0.22 * pwm * (0.25 + smoothTimbre * 0.75) + 0.30 * sub
+            raw = svfLowpass(mix, cutoffHz: smoothCutoff, resonance: max(0.18, target.resonance))
 
         case .fmSynth:
             let ratio: Float = smoothTimbre > 0.6 ? 3.0 : 2.0
@@ -358,7 +386,7 @@ private final class SynthVoiceDSP {
             // Feed warm harmonic + shimmer into ring pool continuously
             phase1 += dt * 1.498
             if phase1 >= 1.0 { phase1 -= 1.0 }
-            let src = 0.55 * sinf(phase0 * 2.0 * Float.pi) + 0.3 * sinf(phase1 * 2.0 * Float.pi) + 0.15 * nextWhiteNoise() * smoothTimbre
+            let src = 0.55 * sinf(phase0 * 2.0 * Float.pi) + 0.35 * sinf(phase1 * 2.0 * Float.pi) + 0.05 * nextWhiteNoise() * smoothTimbre
             grainPool[grainPoolWrite] = src
             grainPoolWrite = (grainPoolWrite + 1) % grainPoolSize
 
@@ -384,26 +412,26 @@ private final class SynthVoiceDSP {
                 return sample * win
             }
 
-            let g0 = advanceGrain(gPhase: &grainPhase0, readPos: &grainRead0, rate: 1.0)
-            let g1 = advanceGrain(gPhase: &grainPhase1, readPos: &grainRead1, rate: 1.5)
-            let g2 = advanceGrain(gPhase: &grainPhase2, readPos: &grainRead2, rate: 2.0)
-            let g3 = advanceGrain(gPhase: &grainPhase3, readPos: &grainRead3, rate: 0.5)
-            raw = svfLowpass((g0 + g1 + g2 + g3) * 0.45, cutoffHz: smoothCutoff * 1.4, resonance: 0.22)
+            let g0 = advanceGrain(gPhase: &grainPhase0, readPos: &grainRead0, rate: 0.5)
+            let g1 = advanceGrain(gPhase: &grainPhase1, readPos: &grainRead1, rate: 1.0)
+            let g2 = advanceGrain(gPhase: &grainPhase2, readPos: &grainRead2, rate: 1.0)
+            let g3 = advanceGrain(gPhase: &grainPhase3, readPos: &grainRead3, rate: 1.5)
+            raw = svfLowpass((g0 + g1 + g2 + g3) * 0.48, cutoffHz: min(4800.0, smoothCutoff * 1.1), resonance: 0.22)
 
         case .ambientPad:
             phase1 += dt * 1.006
             if phase1 >= 1.0 { phase1 -= 1.0 }
             phase2 += dt * 0.994
             if phase2 >= 1.0 { phase2 -= 1.0 }
-            phase3 += dt * 1.498 // gentle fifth shimmer
+            phase3 += dt * 0.5 // warm -1 octave sub-sine
             if phase3 >= 1.0 { phase3 -= 1.0 }
 
             let s0 = (2.0 * phase0 - 1.0) - polyBLEP(t: phase0, dt: dt)
             let s1 = (2.0 * phase1 - 1.0) - polyBLEP(t: phase1, dt: dt * 1.006)
             let s2 = (2.0 * phase2 - 1.0) - polyBLEP(t: phase2, dt: dt * 0.994)
             let s3 = sinf(phase3 * 2.0 * Float.pi)
-            let driftCut = smoothCutoff * (0.72 + 0.35 * sinf(lfoPhase * 2.0 * Float.pi))
-            raw = svfLowpass((s0 + s1 + s2) * 0.24 + s3 * (0.14 + smoothTimbre * 0.22), cutoffHz: driftCut, resonance: 0.25)
+            let driftCut = min(4200.0, smoothCutoff * (0.68 + 0.28 * sinf(lfoPhase * 2.0 * Float.pi)))
+            raw = svfLowpass((s0 + s1 + s2) * 0.24 + s3 * (0.20 + smoothTimbre * 0.18), cutoffHz: driftCut, resonance: 0.22)
 
         case .choir:
             phase1 += dt * 1.0035
@@ -458,10 +486,10 @@ private final class SynthVoiceDSP {
             bellStrikeEnv *= 0.99955
             let strikeGain = 0.25 + bellStrikeEnv * 1.15
             let p0 = sinf(phase0 * 2.0 * Float.pi)
-            let p1 = sinf(phase1 * 2.0 * Float.pi) * (0.48 + smoothTimbre * 0.28)
-            let p2 = sinf(phase2 * 2.0 * Float.pi) * (0.34 + smoothTimbre * 0.36) * (0.35 + bellStrikeEnv * 0.65)
-            let p3 = sinf(phase3 * 2.0 * Float.pi) * (0.20 + smoothTimbre * 0.28) * bellStrikeEnv
-            raw = (p0 + p1 + p2 + p3) * 0.44 * strikeGain
+            let p1 = sinf(phase1 * 2.0 * Float.pi) * (0.45 + smoothTimbre * 0.24)
+            let p2 = sinf(phase2 * 2.0 * Float.pi) * (0.22 + smoothTimbre * 0.20) * (0.35 + bellStrikeEnv * 0.65)
+            let p3 = sinf(phase3 * 2.0 * Float.pi) * (0.08 + smoothTimbre * 0.12) * bellStrikeEnv
+            raw = svfLowpass((p0 + p1 + p2 + p3) * 0.48 * strikeGain, cutoffHz: min(5500.0, smoothCutoff * 1.25), resonance: 0.10)
 
         case .drone:
             phase1 += dt * 0.5
@@ -625,9 +653,10 @@ final class MultiVoiceSoundscapeDSP {
     private var revApIdxL = (0, 0)
     private var revApIdxR = (0, 0)
 
-    // DC Blocker states
+    // DC Blocker & Master Warmth states
     private var dcPrevInL: Float = 0, dcPrevOutL: Float = 0
     private var dcPrevInR: Float = 0, dcPrevOutR: Float = 0
+    private var masterWarmL: Float = 0, masterWarmR: Float = 0
 
     // Directional Stereo Swish synthesizer states (zero heap allocations)
     private var lastSwishID: UInt32 = 0
@@ -811,9 +840,9 @@ final class MultiVoiceSoundscapeDSP {
                 swishPinkB2 = 0.57000 * swishPinkB2 + w * 1.0526913
                 let pink = (swishPinkB0 + swishPinkB1 + swishPinkB2 + w * 0.1848) * 0.22
 
-                // Bell-shaped Doppler crest bandpass + harmonic shimmer whistle
+                // Bell-shaped Doppler crest bandpass + soft shimmer whistle
                 let crest = sinf(Float.pi * progress)
-                let centerFreq = min(sampleRate * 0.36, 360.0 + crest * 4200.0)
+                let centerFreq = min(1900.0, 280.0 + crest * 1500.0)
                 let cf = 2.0 * sinf(Float.pi * centerFreq * invSR)
                 swishBpLow += cf * swishBpBand
                 let bpHigh = pink - swishBpLow - 0.32 * swishBpBand
@@ -821,7 +850,7 @@ final class MultiVoiceSoundscapeDSP {
 
                 swishPhase += (swishBaseHz * (0.85 + crest * 0.65)) * invSR
                 if swishPhase >= 1.0 { swishPhase -= 1.0 }
-                let whistle = sinf(swishPhase * 2.0 * Float.pi) * 0.22 * crest
+                let whistle = sinf(swishPhase * 2.0 * Float.pi) * 0.06 * crest
 
                 let swishMono = (swishBpBand * 1.45 + whistle) * crest * swishAmp
                 let swishPan = max(-0.98, min(0.98, -swishDir * 0.95 + (swishDir * 1.90) * progress))
@@ -990,7 +1019,7 @@ final class MultiVoiceSoundscapeDSP {
                 if reverbAmt > 0.001 {
                     let wetInL = sL * 0.32
                     let wetInR = sR * 0.32
-                    let damp: Float = 0.24
+                    let damp: Float = 0.42
                     let roomFB: Float = 0.78 + reverbAmt * 0.11
 
                     @inline(__always)
@@ -1039,9 +1068,11 @@ final class MultiVoiceSoundscapeDSP {
             dcPrevInR = sR
             dcPrevOutR = dcOutR
 
-            // Soft limiter + NaN/Inf guard
-            let finL = dcOutL.isFinite ? tanhf(dcOutL * master * 0.88) : 0
-            let finR = dcOutR.isFinite ? tanhf(dcOutR * master * 0.88) : 0
+            // Master analog warmth roll-off + soft limiter + NaN/Inf guard
+            masterWarmL += 0.78 * (dcOutL - masterWarmL)
+            masterWarmR += 0.78 * (dcOutR - masterWarmR)
+            let finL = masterWarmL.isFinite ? tanhf(masterWarmL * master * 0.88) : 0
+            let finR = masterWarmR.isFinite ? tanhf(masterWarmR * master * 0.88) : 0
 
             left[i] = finL
             right[i] = finR

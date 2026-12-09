@@ -125,15 +125,15 @@ enum SoundscapeMappingBuilder {
                 // Musical Motion Mode: layered ambient bed + motion-driven melodic voice + shimmer
                 let energy = max(motion.motionMagnitude, min(1.0, motion.motionSpeed * 0.45))
 
-                // Layer A: Subtle tonal foundation anchored in the selected engine family
-                let padHz = HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 0, octave: 3)
+                // Layer A: Warm low-end tonal foundation anchored in the selected engine family
+                let padHz = HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 0, octave: 2)
                 var v0 = VoiceControlTarget()
                 v0.active = true
                 v0.engine = config.selectedEngine
                 v0.frequencyHz = padHz
                 v0.gain = min(0.42, 0.08 + energy * 0.34)
-                v0.cutoffHz = 480.0 + motion.motionSmoothness * 2200.0 + energy * 1800.0
-                v0.resonance = 0.24
+                v0.cutoffHz = 320.0 + motion.motionSmoothness * 1100.0 + energy * 1200.0
+                v0.resonance = 0.26
                 v0.timbre = max(0.22, min(0.85, 0.32 + motion.harmonicComplexity * 0.45))
                 v0.pan = max(-0.45, min(0.45, -motion.motionDirection.x * 0.38))
                 v0.pitchGlideRate = 0.00035
@@ -156,7 +156,7 @@ enum SoundscapeMappingBuilder {
                         + motifStep
                     )
                 )
-                let rawLead = MusicalPitchMapper.exponentialFrequency(normalized: motionPitchNorm, minHz: 110.0, octaves: 3.1)
+                let rawLead = MusicalPitchMapper.exponentialFrequency(normalized: motionPitchNorm, minHz: 110.0, octaves: 2.2)
                 let tunedLead = MusicalPitchMapper.mapFrequency(
                     rawLead,
                     scale: activeScale,
@@ -170,8 +170,8 @@ enum SoundscapeMappingBuilder {
                 v1.engine = config.selectedEngine
                 v1.frequencyHz = tunedLead
                 v1.gain = leadGain
-                v1.cutoffHz = 620.0 + motion.motionSmoothness * 4800.0 + heightNorm * 1800.0
-                v1.resonance = 0.28
+                v1.cutoffHz = 360.0 + motion.motionSmoothness * 2400.0 + heightNorm * 1400.0
+                v1.resonance = 0.36
                 v1.timbre = max(0.20, min(0.95, motion.harmonicComplexity * 0.7 + heightNorm * 0.3))
                 v1.vibratoDepth = min(0.85, motion.motionSpeed * 0.22)
                 v1.pan = max(-0.88, min(0.88, motion.motionDirection.x))
@@ -183,15 +183,15 @@ enum SoundscapeMappingBuilder {
                 packet[1] = v1
                 headlineFreq = leadGain > 0.06 ? tunedLead : padHz
 
-                // Layer C: Sparkling upper-9th granular bloom during active sweeps
-                let sparkleGain = max(0, min(0.42, (energy - 0.12) * 0.55))
+                // Layer C: Soft upper-9th granular bloom during active sweeps
+                let sparkleGain = max(0, min(0.24, (energy - 0.12) * 0.45))
                 if sparkleGain > 0.02 {
                     var v2 = VoiceControlTarget()
                     v2.active = true
                     v2.engine = .granularSynth
-                    v2.frequencyHz = HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 4, octave: 5)
+                    v2.frequencyHz = HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 4, octave: 4)
                     v2.gain = sparkleGain
-                    v2.cutoffHz = 3600
+                    v2.cutoffHz = 2200
                     v2.timbre = min(0.95, 0.35 + energy * 0.5)
                     v2.pan = -v1.pan * 0.5
                     v2.pitchGlideRate = 0.00035
@@ -212,8 +212,8 @@ enum SoundscapeMappingBuilder {
                     v3.active = true
                     v3.engine = .bell
                     v3.frequencyHz = fftNote
-                    v3.gain = min(0.42, energy * motion.periodicityConfidence * 0.60)
-                    v3.cutoffHz = 4400
+                    v3.gain = min(0.24, energy * motion.periodicityConfidence * 0.50)
+                    v3.cutoffHz = 2400
                     v3.timbre = 0.58
                     v3.pan = -v1.pan * 0.65
                     v3.impulseID = impulseID
@@ -774,7 +774,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         }
     }
     @Published var sonificationStyle: SonificationStyle = .musical { didSet { syncConfigSnapshot() } }
-    @Published var selectedEngine: SynthEngineType = .ambientPad {
+    @Published var selectedEngine: SynthEngineType = .analogSynth {
         didSet {
             if oldValue != selectedEngine {
                 triggerSynthAuditionPreview()
