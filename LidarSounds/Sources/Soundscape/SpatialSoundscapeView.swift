@@ -10,8 +10,9 @@ struct SpatialSoundscapeView: View {
     private enum ConsoleTab: String, CaseIterable, Identifiable {
         case synth = "SYNTH"
         case layers = "LAYERS"
-        case effects = "FX RACK"
+        case effects = "FX"
         case link = "LINK"
+        case studio = "STUDIO"
         var id: String { rawValue }
     }
 
@@ -362,10 +363,20 @@ struct SpatialSoundscapeView: View {
         level: Float
     ) {
         let baseY = size.height * (consoleExpanded ? 0.34 : 0.46)
+        let touchPoint = engine.activeTouchNormalized.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
         let center = CGPoint(
-            x: size.width * 0.5 + CGFloat(motion.motionDirection.x) * 28,
-            y: baseY + CGFloat(motion.motionDirection.y) * 20
+            x: (touchPoint?.x ?? size.width * 0.5) + CGFloat(motion.motionDirection.x) * (touchPoint == nil ? 28 : 8),
+            y: (touchPoint?.y ?? baseY) + CGFloat(motion.motionDirection.y) * (touchPoint == nil ? 20 : 6)
         )
+        if let tp = touchPoint {
+            let crossR: CGFloat = 26
+            var cross = Path()
+            cross.move(to: CGPoint(x: tp.x - crossR, y: tp.y))
+            cross.addLine(to: CGPoint(x: tp.x + crossR, y: tp.y))
+            cross.move(to: CGPoint(x: tp.x, y: tp.y - crossR))
+            cross.addLine(to: CGPoint(x: tp.x, y: tp.y + crossR))
+            context.stroke(cross, with: .color(Color.cyan.opacity(0.65)), lineWidth: 1.0)
+        }
         let lvl = Double(level)
         let pulse = 1.0 + 0.14 * sin(time * 2.4) + 0.28 * lvl
         let coreRadius = min(size.width, size.height) * 0.15 * pulse
@@ -807,6 +818,23 @@ struct SpatialSoundscapeView: View {
             Spacer()
 
             Button {
+                engine.cycleLoop()
+            } label: {
+                let loopColor: Color = switch engine.loopState {
+                case .idle: .white.opacity(0.65)
+                case .recording: .red
+                case .playing: .cyan
+                case .overdubbing: .orange
+                }
+                Image(systemName: engine.loopState == .recording ? "record.circle.fill" : "repeat")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(loopColor)
+                    .frame(width: 34, height: 34)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().stroke(engine.loopState == .idle ? Color.white.opacity(0.22) : loopColor.opacity(0.7), lineWidth: 0.8))
+            }
+
+            Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     terrainStyle = terrainStyle.next
                 }
@@ -870,7 +898,7 @@ struct SpatialSoundscapeView: View {
     }
 
     private var floatingGlassDock: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 5) {
             dockButton(
                 title: "MODE",
                 icon: engine.mode.iconName,
@@ -888,6 +916,7 @@ struct SpatialSoundscapeView: View {
                 case .layers: "square.3.layers.3d"
                 case .effects: "sparkles"
                 case .link: "dot.radiowaves.left.and.right"
+                case .studio: "record.circle"
                 }
                 dockButton(
                     title: tab.rawValue,
@@ -905,8 +934,8 @@ struct SpatialSoundscapeView: View {
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(
             Capsule()
@@ -923,14 +952,14 @@ struct SpatialSoundscapeView: View {
 
     private func dockButton(title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 Image(systemName: icon)
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 9, weight: .bold))
                 Text(title)
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
             }
             .foregroundStyle(active ? .black : .white.opacity(0.9))
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 7)
             .padding(.vertical, 6)
             .background(active ? Color.cyan : Color.white.opacity(0.08))
             .clipShape(Capsule())
@@ -1000,6 +1029,8 @@ struct SpatialSoundscapeView: View {
                         LinkConsoleSection(output: engine.externalOutput) { role in
                             btSheetMode = role
                         }
+                    case .studio:
+                        StudioConsoleSection(engine: engine)
                     }
                 }
                 .padding(.bottom, 4)
@@ -1464,6 +1495,126 @@ private struct LinkConsoleSection: View {
             .padding(9)
             .background(Color.white.opacity(0.06))
             .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
+
+// MARK: - Studio Console (Presets · Looper · WAV Record · Calibration)
+
+private struct StudioConsoleSection: View {
+    @ObservedObject var engine: SpatialSoundscapeEngine
+    @State private var newPresetName = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("PRESETS")
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.55))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(AuralisPreset.factoryPresets + engine.userPresets) { preset in
+                        let active = engine.activePresetName == preset.name
+                        Button {
+                            engine.applyPreset(preset)
+                        } label: {
+                            Text(preset.name)
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .foregroundStyle(active ? .black : .white)
+                                .background(active ? Color.cyan : Color.white.opacity(0.10))
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("New preset name", text: $newPresetName)
+                    .font(.system(size: 11, design: .monospaced))
+                    .padding(6)
+                    .background(Color.black.opacity(0.35))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                Button("Save") {
+                    engine.saveCurrentPreset(name: newPresetName)
+                    newPresetName = ""
+                }
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.cyan)
+                .foregroundStyle(.black)
+                .clipShape(Capsule())
+            }
+
+            Text("LOOPER & RECORDING")
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.55))
+
+            HStack(spacing: 8) {
+                Button {
+                    engine.cycleLoop()
+                } label: {
+                    Text("LOOP: \(engine.loopState.rawValue)")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .foregroundStyle(engine.loopState == .idle ? .white : .black)
+                        .background(
+                            engine.loopState == .recording ? Color.red :
+                            (engine.loopState == .playing ? Color.cyan :
+                             (engine.loopState == .overdubbing ? Color.orange : Color.white.opacity(0.12)))
+                        )
+                        .clipShape(Capsule())
+                }
+
+                Button("Clear") {
+                    engine.clearLoop()
+                }
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.white.opacity(0.10))
+                .foregroundStyle(.white)
+                .clipShape(Capsule())
+
+                Button {
+                    engine.toggleWAVRecording()
+                } label: {
+                    Text(engine.isRecordingWAV ? "Stop WAV" : "Rec WAV")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(engine.isRecordingWAV ? Color.red : Color.white.opacity(0.12))
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                }
+
+                if let url = engine.lastRecordingURL {
+                    ShareLink(item: url) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(7)
+                            .background(Color.mint)
+                            .foregroundStyle(.black)
+                            .clipShape(Circle())
+                    }
+                }
+            }
+
+            Button {
+                engine.calibrateSensors()
+            } label: {
+                Label("Calibrate Sensors (Zero Motion & Pose)", systemImage: "scope")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Color.white.opacity(0.10))
+                    .foregroundStyle(.cyan)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
         }
     }
 }

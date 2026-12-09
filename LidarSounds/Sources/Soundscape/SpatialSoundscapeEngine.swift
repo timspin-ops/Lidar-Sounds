@@ -833,6 +833,12 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     @Published var waveformSamples: [Float] = Array(repeating: 0, count: 64)
     @Published var meterLeft: Float = 0
     @Published var meterRight: Float = 0
+    @Published var loopState: AudioLoopRecorder.State = .idle
+    @Published var isRecordingWAV: Bool = false
+    @Published var lastRecordingURL: URL? = nil
+    @Published var activePresetName: String = "Obsidian VA"
+    @Published var userPresets: [AuralisPreset] = AuralisPresetStore.load()
+    @Published var activeTouchNormalized: CGPoint? = nil
 
     let isLiDARSupported: Bool = {
         #if !targetEnvironment(simulator)
@@ -853,10 +859,13 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
 
     let arSession = ARSession()
     let externalOutput = ExternalOutputBridge()
+    nonisolated let loopRecorder = AudioLoopRecorder(sampleRate: 44100.0)
     nonisolated private let bridge = SoundscapePipelineBridge(sampleRate: 44100.0)
 
     private var audioEngine: AVAudioEngine?
     private var sourceNode: AVAudioSourceNode?
+    private var wavFile: AVAudioFile?
+    private var wavTempURL: URL?
     private let motionManager = CMMotionManager()
     private var isRunningSession = false
 
@@ -932,9 +941,112 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         bridge.touchSecondary = mapped.count > 1 ? mapped[1] : nil
         bridge.lock.unlock()
 
+        if let first = mapped.first {
+            activeTouchNormalized = CGPoint(x: CGFloat(first.screenPosition.x), y: CGFloat(first.screenPosition.y))
+        } else {
+            activeTouchNormalized = nil
+        }
+
         if !isLiDARSupported || !mapped.isEmpty {
             pushTouchFallbackAudio()
         }
+    }
+
+    // MARK: - Studio Performance Actions (Calibration, Looper, WAV, Presets)
+
+    func calibrateSensors() {
+        bridge.motionAnalyzer.reset()
+        bridge.handTracker.reset()
+        bridge.expressionTracker.reset()
+        statusBanner = "Sensors calibrated — neutral zero locked"
+    }
+
+    func cycleLoop() {
+        loopState = loopRecorder.cycleAction()
+    }
+
+    func clearLoop() {
+        loopState = loopRecorder.clear()
+    }
+
+    func toggleWAVRecording() {
+        if isRecordingWAV {
+            stopWAVRecording()
+            return
+        }
+        guard let engine = audioEngine, isAudioRunning else {
+            statusBanner = "Audio not running"
+            return
+        }
+        let mixer = engine.mainMixerNode
+        let format = mixer.outputFormat(forBus: 0)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Auralis_\(Int(Date().timeIntervalSince1970)).wav")
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            wavFile = file
+            wavTempURL = url
+            mixer.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                try? file.write(from: buffer)
+            }
+            isRecordingWAV = true
+            statusBanner = "Recording stereo WAV..."
+        } catch {
+            statusBanner = "WAV record failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func stopWAVRecording() {
+        guard isRecordingWAV else { return }
+        audioEngine?.mainMixerNode.removeTap(onBus: 0)
+        wavFile = nil
+        isRecordingWAV = false
+        if let url = wavTempURL {
+            lastRecordingURL = url
+            statusBanner = "Recording ready to share"
+        }
+    }
+
+    func applyPreset(_ preset: AuralisPreset) {
+        if let m = SoundscapeMode(rawValue: preset.modeRaw) { mode = m }
+        if let eng = SynthEngineType(rawValue: preset.engineRaw) { selectedEngine = eng }
+        if let sc = MusicalScale(rawValue: preset.scaleRaw) { scale = sc }
+        rootSemitone = preset.rootSemitone
+        arpeggiator.enabled = preset.arpEnabled
+        effects.echo.amount = preset.echoAmount
+        effects.reverb.amount = preset.reverbAmount
+        effects.chorus.amount = preset.chorusAmount
+        effects.delay.amount = preset.delayAmount
+        effects.tapeSaturation.amount = preset.tapeAmount
+        activePresetName = preset.name
+        statusBanner = "Preset: \(preset.name)"
+    }
+
+    func saveCurrentPreset(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let preset = AuralisPreset(
+            name: trimmed,
+            modeRaw: mode.rawValue,
+            engineRaw: selectedEngine.rawValue,
+            scaleRaw: scale.rawValue,
+            rootSemitone: rootSemitone,
+            arpEnabled: arpeggiator.enabled,
+            echoAmount: effects.echo.amount,
+            reverbAmount: effects.reverb.amount,
+            chorusAmount: effects.chorus.amount,
+            delayAmount: effects.delay.amount,
+            tapeAmount: effects.tapeSaturation.amount
+        )
+        userPresets.removeAll { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
+        userPresets.insert(preset, at: 0)
+        AuralisPresetStore.save(userPresets)
+        activePresetName = trimmed
+    }
+
+    func deleteUserPreset(_ preset: AuralisPreset) {
+        userPresets.removeAll { $0.id == preset.id }
+        AuralisPresetStore.save(userPresets)
     }
 
     // MARK: - Private Sync Helpers
@@ -1086,6 +1198,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         }
 
         let dspRef = bridge.dsp
+        let loopRef = loopRecorder
         let node = AVAudioSourceNode(format: renderFormat) { _, _, frameCount, audioBufferList -> OSStatus in
             let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
             guard abl.count >= 2,
@@ -1097,6 +1210,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
                 return noErr
             }
             dspRef.render(frameCount: Int(frameCount), left: leftPtr, right: rightPtr)
+            loopRef.processAudio(frameCount: Int(frameCount), left: leftPtr, right: rightPtr)
             return noErr
         }
 
@@ -1116,6 +1230,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     }
 
     private func stopAudioEngine() {
+        stopWAVRecording()
         audioEngine?.stop()
         if let node = sourceNode {
             audioEngine?.detach(node)
@@ -1266,6 +1381,8 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
                 self.waveformSamples = audioTel.waveform
                 self.meterLeft = audioTel.meterLeft
                 self.meterRight = audioTel.meterRight
+                let ls = self.loopRecorder.currentState()
+                if self.loopState != ls { self.loopState = ls }
 
                 if !self.isLiDARSupported && self.arpeggiator.enabled {
                     self.pushTouchFallbackAudio()
