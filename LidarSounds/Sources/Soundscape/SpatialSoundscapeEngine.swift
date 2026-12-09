@@ -852,6 +852,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     }()
 
     let arSession = ARSession()
+    let externalOutput = ExternalOutputBridge()
     nonisolated private let bridge = SoundscapePipelineBridge(sampleRate: 44100.0)
 
     private var audioEngine: AVAudioEngine?
@@ -895,6 +896,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         motionManager.stopDeviceMotionUpdates()
         arSession.pause()
         stopAudioEngine()
+        externalOutput.allNotesOff()
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
@@ -1267,6 +1269,18 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
 
                 if !self.isLiDARSupported && self.arpeggiator.enabled {
                     self.pushTouchFallbackAudio()
+                }
+
+                if self.externalOutput.midiEnabled || self.externalOutput.oscEnabled {
+                    let frameEnergy = min(1.0, (audioTel.meterLeft + audioTel.meterRight) * 0.65 + m.motionMagnitude * 0.35)
+                    self.externalOutput.pushFrame(
+                        frequencyHz: freq,
+                        energy: frameEnergy,
+                        pan: m.motionDirection.x,
+                        cutoffNorm: m.motionSmoothness,
+                        timbre: m.harmonicComplexity,
+                        expr: self.expressionState
+                    )
                 }
             }
         }

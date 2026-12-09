@@ -50,6 +50,9 @@ targets:
       - sdk: Vision.framework
       - sdk: Accelerate.framework
       - sdk: CoreMotion.framework
+      - sdk: CoreMIDI.framework
+      - sdk: CoreAudioKit.framework
+      - sdk: Network.framework
     scheme:
       testTargets:
         - LidarSoundsTests

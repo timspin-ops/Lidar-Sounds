@@ -26,6 +26,10 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Lidar Sounds uses LiDAR, TrueDepth, and the camera to turn real-world motion, hands, and body expression into spatial synthesizer music.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Auralis uses Bluetooth to connect wirelessly to MIDI synthesizers and iPads.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Auralis sends real-time OSC performance control data over your local Wi-Fi network.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

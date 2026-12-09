@@ -11,6 +11,7 @@ struct SpatialSoundscapeView: View {
         case synth = "SYNTH"
         case layers = "LAYERS"
         case effects = "FX RACK"
+        case link = "LINK"
         var id: String { rawValue }
     }
 
@@ -18,6 +19,7 @@ struct SpatialSoundscapeView: View {
     @State private var showModeStrip = false
     @State private var terrainStyle: TerrainVisualStyle = .mountains
     @State private var activeTab: ConsoleTab = .synth
+    @State private var btSheetMode: BluetoothMIDIPickerSheet.Role? = nil
 
     var body: some View {
         ZStack {
@@ -92,6 +94,21 @@ struct SpatialSoundscapeView: View {
         .onChange(of: engine.mode) { _, newMode in
             if newMode == .multiLayer || newMode == .environmentalOrchestra || newMode == .dualHandTheremin {
                 activeTab = .layers
+            }
+        }
+        .sheet(item: $btSheetMode) { role in
+            NavigationStack {
+                BluetoothMIDIPickerSheet(role: role)
+                    .navigationTitle(role == .central ? "Bluetooth MIDI Synths" : "Advertise iPhone MIDI")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") {
+                                btSheetMode = nil
+                                engine.externalOutput.refreshDestinations()
+                            }
+                        }
+                    }
             }
         }
     }
@@ -866,9 +883,15 @@ struct SpatialSoundscapeView: View {
 
             ForEach(ConsoleTab.allCases) { tab in
                 let isSelected = consoleExpanded && activeTab == tab
+                let icon: String = switch tab {
+                case .synth: "waveform.path"
+                case .layers: "square.3.layers.3d"
+                case .effects: "sparkles"
+                case .link: "dot.radiowaves.left.and.right"
+                }
                 dockButton(
                     title: tab.rawValue,
-                    icon: tab == .synth ? "waveform.path" : (tab == .layers ? "square.3.layers.3d" : "sparkles"),
+                    icon: icon,
                     active: isSelected
                 ) {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
@@ -973,6 +996,10 @@ struct SpatialSoundscapeView: View {
                         layersOrOrchestraSection
                     case .effects:
                         effectsRackSection
+                    case .link:
+                        LinkConsoleSection(output: engine.externalOutput) { role in
+                            btSheetMode = role
+                        }
                     }
                 }
                 .padding(.bottom, 4)
@@ -1331,6 +1358,112 @@ struct SpatialSoundscapeView: View {
             }
             Slider(value: value, in: range)
                 .tint(.cyan)
+        }
+    }
+}
+
+// MARK: - BLE MIDI, MPE & Wi-Fi OSC Console Panel
+
+private struct LinkConsoleSection: View {
+    @ObservedObject var output: ExternalOutputBridge
+    let onOpenBT: (BluetoothMIDIPickerSheet.Role) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("BLUETOOTH MIDI · MPE · WI-FI OSC")
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.55))
+
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("CoreMIDI / BLE MIDI Output", isOn: $output.midiEnabled)
+                    .font(.system(size: 12, weight: .bold))
+                    .tint(.cyan)
+
+                Toggle("MPE Expressive (Pitch + CC74 Slide + Pressure)", isOn: $output.mpeEnabled)
+                    .font(.system(size: 11, weight: .semibold))
+                    .tint(.mint)
+
+                HStack(spacing: 8) {
+                    Button {
+                        onOpenBT(.central)
+                    } label: {
+                        Label("Connect Synth", systemImage: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.cyan.opacity(0.22))
+                            .foregroundStyle(.cyan)
+                            .clipShape(Capsule())
+                    }
+
+                    Button {
+                        onOpenBT(.peripheral)
+                    } label: {
+                        Text("Advertise")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.white.opacity(0.10))
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                    }
+
+                    Spacer()
+
+                    Button {
+                        output.refreshDestinations()
+                    } label: {
+                        Text("\(output.midiDestinationCount) dest")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(output.midiDestinationCount > 0 ? .mint : .white.opacity(0.6))
+                    }
+                }
+            }
+            .padding(9)
+            .background(Color.white.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Wi-Fi OSC over UDP", isOn: $output.oscEnabled)
+                    .font(.system(size: 12, weight: .bold))
+                    .tint(.cyan)
+
+                HStack(spacing: 8) {
+                    TextField("Host IP", text: $output.oscHost)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.decimalPad)
+                        .font(.system(size: 11, design: .monospaced))
+                        .padding(6)
+                        .background(Color.black.opacity(0.35))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                    TextField("Port", text: $output.oscPort)
+                        .keyboardType(.numberPad)
+                        .font(.system(size: 11, design: .monospaced))
+                        .frame(width: 66)
+                        .padding(6)
+                        .background(Color.black.opacity(0.35))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                    Button("Apply") {
+                        output.reconnectOSC()
+                    }
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.cyan)
+                    .foregroundStyle(.black)
+                    .clipShape(Capsule())
+                }
+
+                Text("OSC: \(output.oscStatus)")
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+            .padding(9)
+            .background(Color.white.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
         }
     }
 }
