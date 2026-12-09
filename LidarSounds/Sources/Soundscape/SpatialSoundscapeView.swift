@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 struct SpatialSoundscapeView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var engine = SpatialSoundscapeEngine()
     var onClose: (() -> Void)? = nil
 
@@ -69,6 +70,16 @@ struct SpatialSoundscapeView: View {
         .preferredColorScheme(.dark)
         .onAppear { engine.start() }
         .onDisappear { engine.stop() }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                engine.start()
+            case .background:
+                engine.stop()
+            default:
+                break
+            }
+        }
         .onChange(of: engine.mode) { _, newMode in
             if newMode == .multiLayer || newMode == .environmentalOrchestra || newMode == .dualHandTheremin {
                 activeTab = .layers

@@ -873,6 +873,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     }
 
     func start() {
+        guard !isRunningSession else { return }
         UIApplication.shared.isIdleTimerDisabled = true
         bridge.lock.lock()
         bridge.sessionStartTime = Date().timeIntervalSinceReferenceDate
@@ -1178,51 +1179,53 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         guard motionManager.isDeviceMotionAvailable else { return }
         motionManager.deviceMotionUpdateInterval = 0.08
         motionManager.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
-            guard let self, let data else { return }
-            let now = data.timestamp
-            let gy = data.gravity.y // +1.0 = phone held upside down
+            MainActor.assumeIsolated {
+                guard let self, let data else { return }
+                let now = data.timestamp
+                let gy = data.gravity.y // +1.0 = phone held upside down
 
-            guard self.autoFlipThereminEnabled, self.mode != .expression else {
-                if self.isUpsideDownThereminActive {
-                    self.isUpsideDownThereminActive = false
-                    if let prev = self.previousModeBeforeFlip {
-                        self.mode = prev
-                        self.previousModeBeforeFlip = nil
+                guard self.autoFlipThereminEnabled, self.mode != .expression else {
+                    if self.isUpsideDownThereminActive {
+                        self.isUpsideDownThereminActive = false
+                        if let prev = self.previousModeBeforeFlip {
+                            self.mode = prev
+                            self.previousModeBeforeFlip = nil
+                        }
                     }
+                    return
                 }
-                return
-            }
 
-            if gy > 0.72 {
-                self.uprightSince = nil
-                if !self.isUpsideDownThereminActive {
-                    if let since = self.upsideDownSince {
-                        if now - since > 0.35 {
-                            if self.mode != .theremin && self.mode != .dualHandTheremin {
-                                self.previousModeBeforeFlip = self.mode
-                                self.mode = .theremin
+                if gy > 0.72 {
+                    self.uprightSince = nil
+                    if !self.isUpsideDownThereminActive {
+                        if let since = self.upsideDownSince {
+                            if now - since > 0.35 {
+                                if self.mode != .theremin && self.mode != .dualHandTheremin {
+                                    self.previousModeBeforeFlip = self.mode
+                                    self.mode = .theremin
+                                }
+                                self.isUpsideDownThereminActive = true
+                                self.statusBanner = "Upside-Down Theremin Active — play within 1 ft of LiDAR"
                             }
-                            self.isUpsideDownThereminActive = true
-                            self.statusBanner = "Upside-Down Theremin Active — play within 1 ft of LiDAR"
+                        } else {
+                            self.upsideDownSince = now
                         }
-                    } else {
-                        self.upsideDownSince = now
                     }
-                }
-            } else if gy < 0.32 {
-                self.upsideDownSince = nil
-                if self.isUpsideDownThereminActive {
-                    if let since = self.uprightSince {
-                        if now - since > 0.50 {
-                            self.isUpsideDownThereminActive = false
-                            if let prev = self.previousModeBeforeFlip {
-                                self.mode = prev
-                                self.previousModeBeforeFlip = nil
+                } else if gy < 0.32 {
+                    self.upsideDownSince = nil
+                    if self.isUpsideDownThereminActive {
+                        if let since = self.uprightSince {
+                            if now - since > 0.50 {
+                                self.isUpsideDownThereminActive = false
+                                if let prev = self.previousModeBeforeFlip {
+                                    self.mode = prev
+                                    self.previousModeBeforeFlip = nil
+                                }
+                                self.statusBanner = "Returned to \(self.mode.rawValue) Mode"
                             }
-                            self.statusBanner = "Returned to \(self.mode.rawValue) Mode"
+                        } else {
+                            self.uprightSince = now
                         }
-                    } else {
-                        self.uprightSince = now
                     }
                 }
             }
