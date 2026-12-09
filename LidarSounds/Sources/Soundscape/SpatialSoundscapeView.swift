@@ -14,7 +14,8 @@ struct SpatialSoundscapeView: View {
         var id: String { rawValue }
     }
 
-    @State private var consoleExpanded = true
+    @State private var consoleExpanded = false
+    @State private var showModeStrip = false
     @State private var activeTab: ConsoleTab = .synth
 
     var body: some View {
@@ -23,23 +24,26 @@ struct SpatialSoundscapeView: View {
             let frontActive = engine.isTrueDepthSupported
                 && ((engine.mode == .expression && engine.expressionCameraSource == .frontTrueDepth)
                     || (engine.mode == .dualHandTheremin && engine.useFrontTrueDepthForHands))
+            let isExpressionHUD = engine.mode == .expression && engine.showCameraFeed
             if engine.showCameraFeed && (engine.isLiDARSupported || frontActive) {
                 SoundscapeARBackground(session: engine.arSession)
                     .ignoresSafeArea()
-                    .opacity(0.45)
+                    .opacity(isExpressionHUD ? 0.74 : 0.45)
             }
 
             LinearGradient(
                 colors: [
-                    Color(red: 0.02, green: 0.03, blue: 0.07).opacity(engine.showCameraFeed ? 0.55 : 1.0),
-                    Color(red: 0.03, green: 0.01, blue: 0.09).opacity(engine.showCameraFeed ? 0.72 : 1.0)
+                    Color(red: 0.015, green: 0.018, blue: 0.04)
+                        .opacity(engine.showCameraFeed ? (isExpressionHUD ? 0.22 : 0.55) : 1.0),
+                    Color(red: 0.025, green: 0.01, blue: 0.065)
+                        .opacity(engine.showCameraFeed ? (isExpressionHUD ? 0.42 : 0.78) : 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
             .ignoresSafeArea()
 
-            // Live 60fps LiDAR heatmap, mode overlays, oscilloscope & multi-touch performance pad
+            // Live 60fps living energy orb, Iron Man HUD, LiDAR heatmap & multi-touch pad
             GeometryReader { geo in
                 ZStack {
                     soundscapeFieldCanvas
@@ -52,18 +56,22 @@ struct SpatialSoundscapeView: View {
 
             VStack(spacing: 10) {
                 topBar
-                modeSelectorBar
-                liveTelemetryStrip
-                if engine.mode == .expression {
+                if showModeStrip || consoleExpanded {
+                    modeSelectorBar
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                if engine.mode == .expression && consoleExpanded {
                     expressionStatusStrip
+                        .transition(.opacity)
                 }
                 Spacer()
                 if consoleExpanded {
                     instrumentConsole
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                floatingGlassDock
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .padding(.top, 8)
             .padding(.bottom, 12)
         }
@@ -90,47 +98,175 @@ struct SpatialSoundscapeView: View {
     // MARK: - Futuristic Canvas Visualizer
 
     private var soundscapeFieldCanvas: some View {
-        Canvas { context, size in
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
             let motion = engine.motionSnapshot
-            let cols = max(1, motion.heatmapWidth)
-            let rows = max(1, motion.heatmapHeight)
-            let cellW = size.width / CGFloat(cols)
-            let cellH = size.height / CGFloat(rows)
+            let audioLevel = min(1.0, (engine.meterLeft + engine.meterRight) * 0.6 + motion.motionMagnitude * 0.5)
 
-            // 1. LiDAR depth-delta motion field
-            if motion.heatmap.count == cols * rows {
-                for r in 0..<rows {
-                    for c in 0..<cols {
-                        let energy = motion.heatmap[r * cols + c]
-                        guard energy > 0.04 else { continue }
-                        let x = (CGFloat(c) + 0.5) * cellW
-                        let y = (CGFloat(r) + 0.5) * cellH
-                        let radius = max(3, min(cellW, cellH) * CGFloat(0.28 + energy * 0.65))
-                        let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
-                        let color = heatColor(for: energy)
-                        context.fill(Path(ellipseIn: rect), with: .color(color.opacity(Double(min(0.85, energy * 0.9)))))
+            Canvas { context, size in
+                let cols = max(1, motion.heatmapWidth)
+                let rows = max(1, motion.heatmapHeight)
+                let cellW = size.width / CGFloat(cols)
+                let cellH = size.height / CGFloat(rows)
+
+                // 1. LiDAR depth-delta motion field
+                if motion.heatmap.count == cols * rows {
+                    for r in 0..<rows {
+                        for c in 0..<cols {
+                            let energy = motion.heatmap[r * cols + c]
+                            guard energy > 0.04 else { continue }
+                            let x = (CGFloat(c) + 0.5) * cellW
+                            let y = (CGFloat(r) + 0.5) * cellH
+                            let radius = max(3, min(cellW, cellH) * CGFloat(0.28 + energy * 0.65))
+                            let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
+                            let color = heatColor(for: energy)
+                            context.fill(Path(ellipseIn: rect), with: .color(color.opacity(Double(min(0.85, energy * 0.9)))))
+                        }
                     }
                 }
-            }
 
-            // 2. Mode-specific spatial HUD overlays
-            switch engine.mode {
-            case .motionSonification:
-                drawMotionVectorOverlay(context: &context, size: size, motion: motion)
-            case .multiLayer:
-                drawMultiLayerZones(context: &context, size: size, motion: motion)
-            case .theremin, .dualHandTheremin:
-                drawThereminReticles(context: &context, size: size, hands: engine.handSnapshot)
-            case .environmentalOrchestra:
-                drawOrchestraOrbs(context: &context, size: size, voices: engine.orchestraVoices)
-            case .expression:
-                drawExpressionAura(context: &context, size: size, expr: engine.expressionState)
-            }
+                // 2. Living Energy Orb (all non-expression modes) + mode-specific spatial HUD
+                if engine.mode != .expression {
+                    drawEnergyOrb(
+                        context: &context,
+                        size: size,
+                        time: t,
+                        motion: motion,
+                        samples: engine.waveformSamples,
+                        level: audioLevel
+                    )
+                }
 
-            // 3. Real-time stereo oscilloscope ribbon
-            drawOscilloscope(context: &context, size: size, samples: engine.waveformSamples)
+                switch engine.mode {
+                case .motionSonification:
+                    drawMotionVectorOverlay(context: &context, size: size, motion: motion)
+                case .multiLayer:
+                    drawMultiLayerZones(context: &context, size: size, motion: motion)
+                case .theremin, .dualHandTheremin:
+                    drawThereminReticles(context: &context, size: size, hands: engine.handSnapshot)
+                case .environmentalOrchestra:
+                    drawOrchestraOrbs(context: &context, size: size, voices: engine.orchestraVoices)
+                case .expression:
+                    drawExpressionAura(
+                        context: &context,
+                        size: size,
+                        expr: engine.expressionState,
+                        time: t,
+                        samples: engine.waveformSamples,
+                        level: audioLevel
+                    )
+                }
+
+                // 3. Subtle lower stereo oscilloscope ribbon
+                drawOscilloscope(context: &context, size: size, samples: engine.waveformSamples)
+            }
         }
         .allowsHitTesting(false)
+    }
+
+    private func drawEnergyOrb(
+        context: inout GraphicsContext,
+        size: CGSize,
+        time: TimeInterval,
+        motion: MotionAnalysisSnapshot,
+        samples: [Float],
+        level: Float
+    ) {
+        let baseY = size.height * (consoleExpanded ? 0.34 : 0.46)
+        let center = CGPoint(
+            x: size.width * 0.5 + CGFloat(motion.motionDirection.x) * 28,
+            y: baseY + CGFloat(motion.motionDirection.y) * 20
+        )
+        let lvl = Double(level)
+        let pulse = 1.0 + 0.14 * sin(time * 2.4) + 0.28 * lvl
+        let coreRadius = min(size.width, size.height) * 0.15 * pulse
+
+        // Bioluminescent radial core
+        let glowR = coreRadius * 2.35
+        let glowRect = CGRect(x: center.x - glowR, y: center.y - glowR, width: glowR * 2, height: glowR * 2)
+        context.fill(
+            Path(ellipseIn: glowRect),
+            with: .radialGradient(
+                Gradient(colors: [
+                    Color(red: 0.25, green: 0.95, blue: 1.0).opacity(0.42 + 0.25 * lvl),
+                    Color(red: 0.58, green: 0.32, blue: 0.98).opacity(0.20 + 0.14 * lvl),
+                    .clear
+                ]),
+                center: center,
+                startRadius: 4,
+                endRadius: glowR
+            )
+        )
+
+        // Outer dashed counter-rotating holographic ring
+        let outerR = coreRadius * 1.48
+        var outerPath = Path()
+        outerPath.addArc(
+            center: center,
+            radius: outerR,
+            startAngle: .radians(time * 0.45),
+            endAngle: .radians(time * 0.45 + .pi * 2.0),
+            clockwise: false
+        )
+        context.stroke(
+            outerPath,
+            with: .color(Color.cyan.opacity(0.45 + 0.25 * lvl)),
+            style: StrokeStyle(lineWidth: 1.4, dash: [14, 10, 5, 10])
+        )
+
+        // Middle audio-reactive harmonic wave ring
+        let waveSteps = 64
+        var waveRing = Path()
+        for i in 0...waveSteps {
+            let frac = Double(i % waveSteps) / Double(waveSteps)
+            let theta = frac * .pi * 2.0 - time * 0.65
+            let sIdx = samples.isEmpty ? 0 : (i % samples.count)
+            let sampleAmp = samples.isEmpty ? 0.0 : Double(samples[sIdx]) * (18.0 + 20.0 * lvl)
+            let r = coreRadius * 1.15 + sampleAmp
+            let pt = CGPoint(x: center.x + cos(theta) * r, y: center.y + sin(theta) * r)
+            if i == 0 { waveRing.move(to: pt) } else { waveRing.addLine(to: pt) }
+        }
+        context.stroke(
+            waveRing,
+            with: .linearGradient(
+                Gradient(colors: [.cyan, Color(red: 0.66, green: 0.40, blue: 1.0), Color(red: 0.98, green: 0.74, blue: 0.20)]),
+                startPoint: CGPoint(x: center.x - outerR, y: center.y),
+                endPoint: CGPoint(x: center.x + outerR, y: center.y)
+            ),
+            lineWidth: 2.0
+        )
+
+        // Inner luminous ring
+        let innerR = coreRadius * 0.78
+        context.stroke(
+            Path(ellipseIn: CGRect(x: center.x - innerR, y: center.y - innerR, width: innerR * 2, height: innerR * 2)),
+            with: .color(Color.white.opacity(0.48 + 0.28 * lvl)),
+            lineWidth: 1.1
+        )
+
+        // 24 orbiting bioluminescent particles with fading comet tails
+        let particleCount = 24
+        let speed = 0.75 + lvl * 1.85
+        for idx in 0..<particleCount {
+            let baseAngle = Double(idx) / Double(particleCount) * .pi * 2.0
+            let orbitBand = coreRadius * (1.02 + 0.56 * Double(idx % 3) * 0.35 + 0.16 * sin(time * 1.7 + Double(idx)))
+            let ang = baseAngle + time * speed * (idx.isMultiple(of: 2) ? 1.0 : -0.7)
+            let pColor: Color = idx.isMultiple(of: 3)
+                ? Color(red: 0.98, green: 0.74, blue: 0.22)
+                : (idx.isMultiple(of: 2) ? Color(red: 0.66, green: 0.40, blue: 1.0) : .cyan)
+
+            for tail in 0..<3 {
+                let tailAng = ang - Double(tail) * 0.085 * (idx.isMultiple(of: 2) ? 1.0 : -1.0)
+                let px = center.x + cos(tailAng) * orbitBand
+                let py = center.y + sin(tailAng) * orbitBand
+                let dotR = max(1.0, (3.2 - Double(tail) * 0.85) * (0.8 + 0.4 * lvl))
+                let alpha = (0.82 - Double(tail) * 0.26) * (0.45 + 0.55 * lvl)
+                context.fill(
+                    Path(ellipseIn: CGRect(x: px - dotR, y: py - dotR, width: dotR * 2, height: dotR * 2)),
+                    with: .color(pColor.opacity(alpha))
+                )
+            }
+        }
     }
 
     private func heatColor(for energy: Float) -> Color {
@@ -252,22 +388,86 @@ struct SpatialSoundscapeView: View {
         }
     }
 
-    private func drawExpressionAura(context: inout GraphicsContext, size: CGSize, expr: ExpressionState) {
-        let center = CGPoint(x: size.width * 0.5 + CGFloat(expr.headTilt) * 65, y: size.height * 0.36)
-        let r = CGFloat(55 + expr.mouthOpenAmount * 65 + expr.armSpread * 40)
+    private func drawExpressionAura(
+        context: inout GraphicsContext,
+        size: CGSize,
+        expr: ExpressionState,
+        time: TimeInterval,
+        samples: [Float],
+        level: Float
+    ) {
+        let center = CGPoint(x: size.width * 0.5 + CGFloat(expr.headTilt) * 65, y: size.height * 0.42)
+        let r = CGFloat(78 + expr.mouthOpenAmount * 56 + expr.armSpread * 38)
         let rect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
 
         let auraColor: Color
         if expr.smileAmount > expr.frownAmount + 0.10 {
             auraColor = Color(red: 0.98, green: 0.78, blue: 0.22)
         } else if expr.frownAmount > expr.smileAmount + 0.10 {
-            auraColor = Color(red: 0.45, green: 0.38, blue: 0.98)
+            auraColor = Color(red: 0.48, green: 0.38, blue: 0.98)
         } else {
             auraColor = .cyan
         }
 
-        context.fill(Path(ellipseIn: rect), with: .color(auraColor.opacity(0.18 + Double(expr.mouthOpenAmount) * 0.25)))
-        context.stroke(Path(ellipseIn: rect), with: .color(auraColor.opacity(0.85)), lineWidth: 2.0)
+        // Iron Man HUD Ring 1: Outer rotating segmented arc ring
+        let outerR = r * 1.38
+        var outerArc = Path()
+        let outerRot = time * 0.55 + Double(expr.headTilt) * 1.4
+        outerArc.addArc(
+            center: center,
+            radius: outerR,
+            startAngle: .radians(outerRot),
+            endAngle: .radians(outerRot + .pi * 2.0),
+            clockwise: false
+        )
+        context.stroke(
+            outerArc,
+            with: .color(auraColor.opacity(0.68)),
+            style: StrokeStyle(lineWidth: 1.8, dash: [18, 10, 6, 10])
+        )
+
+        // Iron Man HUD Ring 2: Middle harmonic wave ring
+        let steps = 64
+        var harmonicRing = Path()
+        for i in 0...steps {
+            let theta = Double(i % steps) / Double(steps) * .pi * 2.0 - time * 0.45
+            let sIdx = samples.isEmpty ? 0 : (i % samples.count)
+            let mod = samples.isEmpty ? 0.0 : Double(samples[sIdx]) * (14.0 + Double(expr.mouthOpenAmount) * 20.0)
+            let rad = r * 1.12 + mod
+            let pt = CGPoint(x: center.x + cos(theta) * rad, y: center.y + sin(theta) * rad)
+            if i == 0 { harmonicRing.move(to: pt) } else { harmonicRing.addLine(to: pt) }
+        }
+        context.stroke(harmonicRing, with: .color(auraColor.opacity(0.85)), lineWidth: 2.0)
+
+        // Iron Man HUD Ring 3: Inner glow + 12 radial tick marks
+        context.fill(Path(ellipseIn: rect), with: .color(auraColor.opacity(0.10 + Double(expr.mouthOpenAmount) * 0.18)))
+        context.stroke(Path(ellipseIn: rect), with: .color(Color.white.opacity(0.45)), lineWidth: 1.0)
+        for tick in 0..<12 {
+            let ang = Double(tick) / 12.0 * .pi * 2.0 + time * 0.25
+            let p0 = CGPoint(x: center.x + cos(ang) * (r * 0.86), y: center.y + sin(ang) * (r * 0.86))
+            let p1 = CGPoint(x: center.x + cos(ang) * (r * 0.98), y: center.y + sin(ang) * (r * 0.98))
+            var tickPath = Path()
+            tickPath.move(to: p0)
+            tickPath.addLine(to: p1)
+            context.stroke(tickPath, with: .color(auraColor.opacity(0.7)), lineWidth: 1.3)
+        }
+
+        // 18 glowing HUD particles with trailing dots around the face halo
+        let lvl = Double(max(level, expr.mouthOpenAmount * 0.7))
+        for idx in 0..<18 {
+            let ang = Double(idx) / 18.0 * .pi * 2.0 + time * (0.9 + lvl * 1.4) * (idx.isMultiple(of: 2) ? 1.0 : -0.75)
+            let rad = r * (1.22 + 0.14 * Double(idx % 3))
+            for tail in 0..<2 {
+                let ta = ang - Double(tail) * 0.08 * (idx.isMultiple(of: 2) ? 1.0 : -1.0)
+                let px = center.x + cos(ta) * rad
+                let py = center.y + sin(ta) * rad
+                let dotR = tail == 0 ? 2.8 : 1.7
+                context.fill(
+                    Path(ellipseIn: CGRect(x: px - dotR, y: py - dotR, width: dotR * 2, height: dotR * 2)),
+                    with: .color(auraColor.opacity(tail == 0 ? 0.85 : 0.35))
+                )
+            }
+        }
 
         // Glowing Body Pose Skeleton + Shoulder & Elbow Angle Readouts (Rear Person Mode)
         let sk = expr.skeleton
@@ -345,8 +545,8 @@ struct SpatialSoundscapeView: View {
             context.draw(swishTxt, at: CGPoint(x: size.width * (engine.lastSwishDirection > 0 ? 0.75 : 0.25), y: size.height * 0.22))
         }
         guard samples.count > 1 else { return }
-        let baseY = size.height * (consoleExpanded ? 0.44 : 0.72)
-        let amp: CGFloat = 56
+        let baseY = size.height * (consoleExpanded ? 0.48 : 0.78)
+        let amp: CGFloat = 34
         var path = Path()
         for i in 0..<samples.count {
             let x = size.width * CGFloat(i) / CGFloat(samples.count - 1)
@@ -368,7 +568,7 @@ struct SpatialSoundscapeView: View {
         )
     }
 
-    // MARK: - Top HUD Controls
+    // MARK: - VisionOS Floating Glass HUD & Dock
 
     private var topBar: some View {
         HStack(spacing: 8) {
@@ -378,26 +578,42 @@ struct SpatialSoundscapeView: View {
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 34, height: 34)
-                        .background(Color.black.opacity(0.74))
-                        .clipShape(Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.6))
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
                 }
             }
 
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(engine.isAudioRunning && !engine.isMuted ? Color.cyan : Color.orange)
-                        .frame(width: 6, height: 6)
-                    Text("SPATIAL SOUNDSCAPE")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white)
-                }
-                Text(engine.isUpsideDownThereminActive ? "FLIPPED THEREMIN ACTIVE" : engine.statusBanner)
-                    .font(.system(size: 9))
-                    .foregroundStyle(engine.isUpsideDownThereminActive ? Color(red: 0.98, green: 0.74, blue: 0.20) : .white.opacity(0.6))
-                    .lineLimit(1)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(engine.isAudioRunning && !engine.isMuted ? Color.cyan : Color.orange)
+                    .frame(width: 6, height: 6)
+                Text("AURALIS")
+                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                    .tracking(2.0)
+                    .foregroundStyle(.white)
             }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
+
+            HStack(spacing: 6) {
+                Text(engine.currentChordLabel)
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color(red: 0.98, green: 0.74, blue: 0.20))
+                    .clipShape(Capsule())
+
+                Text(engine.activeNoteLabel)
+                    .font(.system(size: 12, weight: .black, design: .monospaced))
+                    .foregroundStyle(.cyan)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.cyan.opacity(0.28), lineWidth: 0.7))
 
             Spacer()
 
@@ -408,9 +624,8 @@ struct SpatialSoundscapeView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
-                    .background(Color.black.opacity(0.74))
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.6))
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
             }
 
             Button {
@@ -420,23 +635,8 @@ struct SpatialSoundscapeView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(engine.isMuted ? .red : .cyan)
                     .frame(width: 34, height: 34)
-                    .background(Color.black.opacity(0.74))
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.6))
-            }
-
-            Button {
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    consoleExpanded.toggle()
-                }
-            } label: {
-                Image(systemName: consoleExpanded ? "chevron.down" : "slider.horizontal.3")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Color.black.opacity(0.74))
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.6))
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
             }
         }
     }
@@ -458,126 +658,74 @@ struct SpatialSoundscapeView: View {
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)
                         .foregroundStyle(active ? .black : .white)
-                        .background(active ? Color.cyan : Color.black.opacity(0.72))
+                        .background(active ? AnyShapeStyle(Color.cyan) : AnyShapeStyle(.ultraThinMaterial))
                         .clipShape(Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(active ? 0 : 0.16), lineWidth: 0.6))
+                        .overlay(Capsule().stroke(Color.white.opacity(active ? 0 : 0.20), lineWidth: 0.7))
                     }
                 }
             }
         }
     }
 
-    private var liveTelemetryStrip: some View {
+    private var floatingGlassDock: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Text(engine.currentChordLabel)
-                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color(red: 0.98, green: 0.74, blue: 0.20))
-                    .clipShape(Capsule())
-
-                Text(engine.activeNoteLabel)
-                    .font(.system(size: 13, weight: .black, design: .monospaced))
-                    .foregroundStyle(.cyan)
-                if engine.activeFrequencyHz > 16 {
-                    Text(String(format: "%.0f Hz", engine.activeFrequencyHz))
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.75))
+            dockButton(
+                title: "MODE",
+                icon: engine.mode.iconName,
+                active: showModeStrip
+            ) {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    showModeStrip.toggle()
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(Color.black.opacity(0.74))
+
+            ForEach(ConsoleTab.allCases) { tab in
+                let isSelected = consoleExpanded && activeTab == tab
+                dockButton(
+                    title: tab.rawValue,
+                    icon: tab == .synth ? "waveform.path" : (tab == .layers ? "square.3.layers.3d" : "sparkles"),
+                    active: isSelected
+                ) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        if consoleExpanded && activeTab == tab {
+                            consoleExpanded = false
+                        } else {
+                            activeTab = tab
+                            consoleExpanded = true
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(
+            Capsule()
+                .stroke(
+                    LinearGradient(
+                        colors: [.cyan.opacity(0.45), Color(red: 0.65, green: 0.35, blue: 1.0).opacity(0.45)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    lineWidth: 0.9
+                )
+        )
+    }
+
+    private func dockButton(title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .bold))
+                Text(title)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+            }
+            .foregroundStyle(active ? .black : .white.opacity(0.9))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(active ? Color.cyan : Color.white.opacity(0.08))
             .clipShape(Capsule())
-
-            if engine.mode == .environmentalOrchestra && !engine.conductingLabel.isEmpty {
-                Text("SPOT: \(engine.conductingLabel)")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.cyan)
-                    .lineLimit(1)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.black.opacity(0.74))
-                    .clipShape(Capsule())
-            } else if engine.motionSnapshot.periodicityConfidence > 0.35 && engine.motionSnapshot.dominantMotionHz > 0.2 {
-                Text(String(format: "OSC %.1fHz", engine.motionSnapshot.dominantMotionHz))
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Color(red: 0.98, green: 0.74, blue: 0.20))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.black.opacity(0.72))
-                    .clipShape(Capsule())
-            }
-
-            Spacer()
-
-            Button {
-                engine.arpeggiator.enabled.toggle()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "waveform.and.magnifyingglass")
-                        .font(.system(size: 9, weight: .bold))
-                    Text("ARP")
-                        .font(.system(size: 9, weight: .black, design: .monospaced))
-                }
-                .foregroundStyle(engine.arpeggiator.enabled ? .black : .white.opacity(0.85))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(engine.arpeggiator.enabled ? Color.mint : Color.black.opacity(0.74))
-                .clipShape(Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(engine.arpeggiator.enabled ? 0 : 0.18), lineWidth: 0.6))
-            }
-
-            if engine.mode == .motionSonification {
-                Picker("Style", selection: $engine.sonificationStyle) {
-                    ForEach(SonificationStyle.allCases) { style in
-                        Text(style.rawValue).tag(style)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 170)
-            } else if engine.mode == .expression {
-                Picker("Camera", selection: $engine.expressionCameraSource) {
-                    ForEach(ExpressionCameraSource.allCases) { src in
-                        Text(src == .frontTrueDepth ? "TrueDepth" : "Person").tag(src)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 160)
-            } else if engine.mode == .dualHandTheremin {
-                HStack(spacing: 6) {
-                    Text("\(engine.handSnapshot.handCount)/4 HANDS")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.cyan)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.74))
-                        .clipShape(Capsule())
-
-                    Button {
-                        engine.useFrontTrueDepthForHands.toggle()
-                    } label: {
-                        Text(engine.useFrontTrueDepthForHands ? "TrueDepth" : "Rear LiDAR")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Color.cyan)
-                            .clipShape(Capsule())
-                    }
-                }
-            } else {
-                HStack(spacing: 3) {
-                    meterBar(value: engine.meterLeft)
-                    meterBar(value: engine.meterRight)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(Color.black.opacity(0.72))
-                .clipShape(Capsule())
-            }
         }
     }
 
@@ -617,15 +765,7 @@ struct SpatialSoundscapeView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(Color.black.opacity(0.72))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func meterBar(value: Float) -> some View {
-        ZStack(alignment: .leading) {
-            Capsule().fill(Color.white.opacity(0.14)).frame(width: 30, height: 5)
-            Capsule().fill(Color.cyan).frame(width: CGFloat(max(2, min(30, value * 30))), height: 5)
-        }
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
     }
 
     // MARK: - Bottom Instrument Console (Synth · Layers/Orchestra · FX Rack)
@@ -655,11 +795,19 @@ struct SpatialSoundscapeView: View {
             .frame(maxHeight: 235)
         }
         .padding(12)
-        .background(Color(red: 0.05, green: 0.055, blue: 0.08).opacity(0.92))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .background(.ultraThinMaterial)
+        .background(Color(red: 0.04, green: 0.05, blue: 0.09).opacity(0.68))
+        .clipShape(RoundedRectangle(cornerRadius: 24))
         .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.white.opacity(0.14), lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: 24)
+                .stroke(
+                    LinearGradient(
+                        colors: [.cyan.opacity(0.45), Color(red: 0.65, green: 0.35, blue: 1.0).opacity(0.4)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.9
+                )
         )
     }
 
