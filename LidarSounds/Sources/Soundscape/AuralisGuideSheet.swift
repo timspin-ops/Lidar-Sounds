@@ -28,7 +28,7 @@ struct AuralisGuideSheet: View {
 
                     guideCard(
                         title: "2. Theremin: TrueDepth vs Rear LiDAR",
-                        subtitle: "Use the top sensor pill to switch between Front TrueDepth (selfie face + hands, mirrored L/R) and Rear LiDAR (depth + room objects). Flipping the phone upside down auto-engages close-range Rear LiDAR."
+                        subtitle: "One hand makes one tone: distance controls pitch smoothly by default (no scale snapping), and hand height controls volume. Move closer for a higher tone; adjust the range, lowest pitch, resonance, or reverse direction in Synth settings. If tracking is lost, the last note holds until tracking returns or you turn that option off."
                     ) {
                         Canvas { ctx, size in
                             let left = CGPoint(x: size.width * 0.28, y: size.height * 0.5)
@@ -42,7 +42,7 @@ struct AuralisGuideSheet: View {
 
                     guideCard(
                         title: "3. Calibrate Face Gestures (TrueDepth)",
-                        subtitle: "Open STUDIO → FACE CALIBRATION. Hold a relaxed face and tap 'Set Neutral', then open your mouth wide and tap 'Set Wide Mouth'. Adjust SENS (0.8x–3.2x) for bigger sweeps."
+                        subtitle: "Open STUDIO → FACE CALIBRATION. Hold a relaxed face and tap 'Set Neutral', then open your mouth wide and tap 'Set Wide Mouth'. Eye openness is tracked from TrueDepth or rear-camera face landmarks and can be mapped to sound or MIDI."
                     ) {
                         Canvas { ctx, size in
                             let l = CGPoint(x: size.width * 0.30, y: size.height * 0.45)
@@ -98,7 +98,7 @@ struct AuralisGuideSheet: View {
 
                     guideCard(
                         title: "6. Wireless iPad MIDI & Wi-Fi OSC",
-                        subtitle: "Open LINK → enable CoreMIDI / BLE MIDI → tap 'Connect Synth' (or 'Advertise') to drive GarageBand or AudioKit Synth One on iPad. Or enable Wi-Fi OSC UDP to stream /auralis/note, /motion & /expr."
+                        subtitle: "Open LINK → enable CoreMIDI / BLE MIDI → tap 'Connect Synth' (or 'Advertise') to drive GarageBand or AudioKit Synth One on iPad. Standard MIDI is the default; turn on MPE only for an MPE-compatible instrument. Arpeggiator steps are sent as MIDI note events. Wi-Fi OSC streams /auralis/note, /motion & /expr."
                     ) {
                         Canvas { ctx, size in
                             let l = CGRect(x: size.width * 0.12, y: 24, width: 58, height: 42)

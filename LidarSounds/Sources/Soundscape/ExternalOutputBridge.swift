@@ -42,10 +42,11 @@ struct ExternalMIDIMapping: Equatable, Sendable {
     var mouthOpenCC: MIDICCTarget = .cutoff
     var smileCC: MIDICCTarget = .reverb
     var browCC: MIDICCTarget = .echo
+    var eyeOpennessCC: MIDICCTarget = .off
     var lidarMotionCC: MIDICCTarget = .modWheel
 }
 
-/// Streams real-time performance telemetry from Auralis to CoreMIDI / Bluetooth MIDI (with MPE)
+/// Streams real-time performance telemetry from Auralis to CoreMIDI / Bluetooth MIDI
 /// and Wi-Fi OSC over UDP (`Network.framework`).
 @MainActor
 final class ExternalOutputBridge: ObservableObject {
@@ -54,17 +55,17 @@ final class ExternalOutputBridge: ObservableObject {
             if midiEnabled {
                 ensureMIDISetup()
                 refreshDestinations()
-                if mpeEnabled { sendMPEConfiguration() }
             } else {
                 allNotesOff()
             }
         }
     }
 
-    @Published var mpeEnabled: Bool = true {
+    @Published var mpeEnabled: Bool = false {
         didSet {
-            if midiEnabled && mpeEnabled {
-                sendMPEConfiguration()
+            if midiEnabled {
+                if mpeEnabled { sendMPEConfiguration() }
+                else { sendStandardPitchBendRange() }
             }
         }
     }
@@ -93,6 +94,8 @@ final class ExternalOutputBridge: ObservableObject {
     private var lastCCValues: [UInt8: UInt8] = [:]
     private var lastPressure: UInt8 = 255
     private var lastBend: Int = 8192
+    private var lastBendChannel: UInt8?
+    private var lastArpeggiatorStepID: UInt32?
 
     // Wi-Fi UDP OSC connection
     private var oscConnection: NWConnection?
@@ -101,7 +104,12 @@ final class ExternalOutputBridge: ObservableObject {
     // MARK: - CoreMIDI / MPE
 
     func refreshDestinations() {
-        midiDestinationCount = MIDIGetNumberOfDestinations()
+        let count = MIDIGetNumberOfDestinations()
+        midiDestinationCount = count
+        if midiEnabled && count > 0 {
+            if mpeEnabled { sendMPEConfiguration() }
+            else { sendStandardPitchBendRange() }
+        }
     }
 
     private func ensureMIDISetup() {
@@ -126,6 +134,15 @@ final class ExternalOutputBridge: ObservableObject {
         sendMIDI([0xB0, 101, 0])
         sendMIDI([0xB0, 100, 6])
         sendMIDI([0xB0, 6, 7])
+    }
+
+    private func sendStandardPitchBendRange() {
+        let channel: UInt8 = 0
+        sendMIDI([0xB0 | channel, 101, 0])
+        sendMIDI([0xB0 | channel, 100, 0])
+        sendMIDI([0xB0 | channel, 6, 48])
+        sendMIDI([0xB0 | channel, 101, 127])
+        sendMIDI([0xB0 | channel, 100, 127])
     }
 
     private func sendMIDI(_ bytes: [UInt8]) {
@@ -160,6 +177,9 @@ final class ExternalOutputBridge: ObservableObject {
         for ch: UInt8 in 0..<8 {
             sendMIDI([0xB0 | ch, 123, 0])
         }
+        lastArpeggiatorStepID = nil
+        lastBendChannel = nil
+        lastBend = 8192
     }
 
     // MARK: - Wi-Fi OSC (UDP)
@@ -253,7 +273,7 @@ final class ExternalOutputBridge: ObservableObject {
         }
     }
 
-    // MARK: - 30 Hz Frame Dispatch
+    // MARK: - Frame Dispatch
 
     func pushFrame(
         frequencyHz: Float,
@@ -265,67 +285,82 @@ final class ExternalOutputBridge: ObservableObject {
         hand: TrackedHandState? = nil,
         lidarMotion: Float = 0,
         handCount: Int = 0,
-        twoHandSpread: Float = 0
+        twoHandSpread: Float = 0,
+        arpeggiatorFrequencyHz: Float? = nil,
+        arpeggiatorStepID: UInt32? = nil,
+        continuousPitch: Bool = false
     ) {
         let clampedEnergy = max(0, min(1, energy))
-        let midiFloat: Float = frequencyHz > 16
-            ? max(24, min(108, 69.0 + 12.0 * log2f(frequencyHz / 440.0)))
+        let outputFrequencyHz = arpeggiatorFrequencyHz ?? frequencyHz
+        let frequencyMIDI: Float = outputFrequencyHz > 16
+            ? max(24, min(108, 69.0 + 12.0 * log2f(outputFrequencyHz / 440.0)))
             : 60.0
-        let targetNote = UInt8(roundf(midiFloat))
+        let midiFloat = frequencyMIDI
+        let targetNote = UInt8(roundf(continuousPitch && arpeggiatorStepID == nil ? 66.0 : frequencyMIDI))
+        let forcedNote = continuousPitch || arpeggiatorStepID != nil
+        let midiEnergy = forcedNote && outputFrequencyHz > 16 ? max(clampedEnergy, 0.24) : clampedEnergy
 
         if midiEnabled {
             let ch: UInt8 = mpeEnabled ? 1 : 0
-            if clampedEnergy > 0.06 {
-                if activeNote != targetNote || activeChannel != ch {
+            if outputFrequencyHz > 16 && (midiEnergy > 0.06 || forcedNote) {
+                let newArpeggiatorStep = arpeggiatorStepID.map { $0 != lastArpeggiatorStepID } ?? false
+                let keepContinuousNote = continuousPitch && arpeggiatorStepID == nil
+                if activeNote == nil || activeChannel != ch || newArpeggiatorStep || (!keepContinuousNote && activeNote != targetNote) {
                     if let prev = activeNote {
                         sendMIDI([0x80 | activeChannel, prev, 0])
                     }
-                    let vel = UInt8(max(24, min(127, Int(clampedEnergy * 115) + 12)))
+                    let vel = UInt8(max(24, min(127, Int(midiEnergy * 115) + 12)))
                     sendMIDI([0x90 | ch, targetNote, vel])
                     activeNote = targetNote
                     activeChannel = ch
                 }
+                lastArpeggiatorStepID = arpeggiatorStepID
 
-                // MPE / Pitch Bend (±2 semitones standard or ±48 when MPE enabled)
+                // Use a wide configured bend range for continuous theremin control.
                 let semiDelta = midiFloat - Float(targetNote)
-                let bendRange: Float = mpeEnabled ? 48.0 : 2.0
+                let bendRange: Float = 48.0
                 let bendNorm = max(-1, min(1, semiDelta / bendRange))
                 let bend14 = max(0, min(16383, Int(8192 + bendNorm * 8191)))
-                if abs(bend14 - lastBend) >= 24 {
+                if lastBendChannel != ch || abs(bend14 - lastBend) >= 24 {
                     lastBend = bend14
+                    lastBendChannel = ch
                     sendMIDI([0xE0 | ch, UInt8(bend14 & 0x7F), UInt8((bend14 >> 7) & 0x7F)])
                 }
 
                 // Channel Pressure (Aftertouch from energy)
-                let pressVal = UInt8(max(0, min(127, Int(clampedEnergy * 127))))
+                let pressVal = UInt8(max(0, min(127, Int(midiEnergy * 127))))
                 if abs(Int(pressVal) - Int(lastPressure)) >= 2 {
                     lastPressure = pressVal
                     sendMIDI([0xD0 | ch, pressVal])
                 }
 
-                // Custom mapped MIDI CCs from Hand, Face & LiDAR
-                if let hand, hand.detected {
-                    sendMappedCC(mapping.handHeightCC, normValue: hand.heightNormalized, channel: ch)
-                    sendMappedCC(mapping.fingersCC, normValue: Float(hand.fingerCount) / 5.0, channel: ch)
-                    sendMappedCC(mapping.handSizeCC, normValue: hand.handSize, channel: ch)
-                }
-                if handCount >= 2 {
-                    sendMappedCC(mapping.twoHandSpreadCC, normValue: twoHandSpread, channel: ch)
-                }
-                if expr.detected {
-                    sendMappedCC(mapping.mouthOpenCC, normValue: expr.mouthOpenAmount, channel: ch)
-                    sendMappedCC(mapping.smileCC, normValue: expr.smileAmount, channel: ch)
-                    sendMappedCC(mapping.browCC, normValue: expr.browRaiseAmount, channel: ch)
-                }
-                sendMappedCC(mapping.lidarMotionCC, normValue: max(lidarMotion, timbre * 0.5), channel: ch)
             } else if let prev = activeNote {
                 sendMIDI([0x80 | activeChannel, prev, 0])
                 activeNote = nil
+                lastArpeggiatorStepID = nil
             }
+
+            if let hand, hand.detected {
+                sendMappedCC(mapping.handHeightCC, normValue: hand.heightNormalized, channel: ch)
+                sendMappedCC(mapping.fingersCC, normValue: Float(hand.fingerCount) / 5.0, channel: ch)
+                sendMappedCC(mapping.handSizeCC, normValue: hand.handSize, channel: ch)
+            }
+            if handCount >= 2 {
+                sendMappedCC(mapping.twoHandSpreadCC, normValue: twoHandSpread, channel: ch)
+            }
+            if expr.detected {
+                sendMappedCC(mapping.mouthOpenCC, normValue: expr.mouthOpenAmount, channel: ch)
+                sendMappedCC(mapping.smileCC, normValue: expr.smileAmount, channel: ch)
+                sendMappedCC(mapping.browCC, normValue: expr.browRaiseAmount, channel: ch)
+                if expr.eyesTracked {
+                    sendMappedCC(mapping.eyeOpennessCC, normValue: expr.eyeOpenness, channel: ch)
+                }
+            }
+            sendMappedCC(mapping.lidarMotionCC, normValue: max(lidarMotion, timbre * 0.5), channel: ch)
         }
 
         if oscEnabled {
-            sendOSC(address: "/auralis/note", floats: [midiFloat, frequencyHz, clampedEnergy])
+            sendOSC(address: "/auralis/note", floats: [midiFloat, outputFrequencyHz, clampedEnergy])
             sendOSC(address: "/auralis/motion", floats: [max(clampedEnergy, lidarMotion), pan, cutoffNorm])
             sendOSC(address: "/auralis/expr", floats: [expr.smileAmount, expr.mouthOpenAmount, expr.headTilt])
             if let hand, hand.detected {

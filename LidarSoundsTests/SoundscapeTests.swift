@@ -313,6 +313,54 @@ final class SoundscapeTests: XCTestCase {
         XCTAssertGreaterThan(outClose.activeFrequencyHz, 350.0, "18cm inside 34cm 1-foot Theremin range should reach high playable pitch")
     }
 
+    func testThereminDefaultIsSmoothAndDistanceDirectionCanBeReversed() {
+        var config = SoundscapeMappingBuilder.ConfigSnapshot()
+        config.mode = .theremin
+        config.autoEvolveHarmony = false
+        config.scale = .chromatic
+        config.pitchQuantizeAmount = 0
+
+        func frequency(at distance: Float, closerRaisesPitch: Bool) -> Float {
+            config.closerRaisesPitch = closerRaisesPitch
+            let hand = TrackedHandState(
+                detected: true,
+                distanceMeters: distance,
+                heightNormalized: 0.65
+            )
+            let snapshot = HandTrackingSnapshot(primaryHand: hand, handCount: 1)
+            return SoundscapeMappingBuilder.buildControlPacket(
+                config: config,
+                motion: MotionAnalysisSnapshot(),
+                hands: snapshot,
+                orchestraVoices: [],
+                impulseID: 1
+            ).activeFrequencyHz
+        }
+
+        let closeForward = frequency(at: 0.14, closerRaisesPitch: true)
+        let farForward = frequency(at: 0.30, closerRaisesPitch: true)
+        XCTAssertGreaterThan(closeForward, farForward)
+        let closeMidi = MusicalPitchMapper.frequencyToMIDI(closeForward)
+        XCTAssertGreaterThan(abs(closeMidi.rounded() - closeMidi), 0.05,
+                             "Default Theremin pitch should not snap to semitones")
+
+        let closeReversed = frequency(at: 0.14, closerRaisesPitch: false)
+        let farReversed = frequency(at: 0.30, closerRaisesPitch: false)
+        XCTAssertLessThan(closeReversed, farReversed)
+        let oneHandOutput = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: HandTrackingSnapshot(
+                primaryHand: TrackedHandState(detected: true, distanceMeters: 0.20, heightNormalized: 0.65),
+                handCount: 1
+            ),
+            orchestraVoices: [],
+            impulseID: 1
+        )
+        XCTAssertFalse(oneHandOutput.packet.voice1.active, "Single-hand Theremin should start with one tone")
+        XCTAssertEqual(oneHandOutput.packet.voice0.resonance, config.thereminResonance, accuracy: 0.001)
+    }
+
     func testExpressionModeSmileMajorFrownMinorAndMouthFilter() {
         var cfg = SoundscapeMappingBuilder.ConfigSnapshot()
         cfg.mode = .expression

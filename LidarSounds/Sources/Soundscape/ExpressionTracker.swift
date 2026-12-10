@@ -75,6 +75,10 @@ final class ExpressionTracker: @unchecked Sendable {
         let browDownR = shapes[.browDownRight]?.floatValue ?? 0
         let jawOpen = shapes[.jawOpen]?.floatValue ?? 0
         let browUp = shapes[.browInnerUp]?.floatValue ?? 0
+        let eyeOpen = 1.0 - 0.5 * (
+            (shapes[.eyeBlinkLeft]?.floatValue ?? 0) +
+            (shapes[.eyeBlinkRight]?.floatValue ?? 0)
+        )
 
         let rawSmileBase = 0.5 * (smileL + smileR)
         let rawFrown = min(1.0, max(0.5 * (frownL + frownR) * 1.45, 0.5 * (browDownL + browDownR) * 0.95))
@@ -119,6 +123,7 @@ final class ExpressionTracker: @unchecked Sendable {
         let f = state.detected ? (state.frownAmount * (1 - a) + rawFrown * a) : rawFrown
         let m = state.detected ? (state.mouthOpenAmount * (1 - a) + rawMouth * a) : rawMouth
         let b = state.detected ? (state.browRaiseAmount * (1 - a) + rawBrow * a) : rawBrow
+        let eyes = state.detected ? (state.eyeOpenness * (1 - a) + eyeOpen * a) : eyeOpen
         let t = state.detected ? (state.headTilt * (1 - a) + rollTilt * a) : rollTilt
         let d = state.detected ? (state.distanceMeters * (1 - a) + dist * a) : dist
 
@@ -129,6 +134,8 @@ final class ExpressionTracker: @unchecked Sendable {
             frownAmount: f,
             mouthOpenAmount: m,
             browRaiseAmount: b,
+            eyeOpenness: max(0, min(1, eyes)),
+            eyesTracked: faceAnchor.isTracked,
             headTilt: t,
             distanceMeters: d,
             armSpread: 0,
@@ -295,8 +302,26 @@ final class ExpressionTracker: @unchecked Sendable {
             var smile: Float = 0
             var frown: Float = 0
             var mouthOpen: Float = 0
+            var eyeOpenness: Float = 1
+            var eyesTracked = false
             if let face = faceReq.results?.first {
                 detected = true
+                func eyeOpenAmount(_ eye: VNFaceLandmarkRegion2D?) -> Float? {
+                    guard let eye, eye.pointCount >= 4 else { return nil }
+                    let points = eye.normalizedPoints
+                    let xs = points.map(\.x)
+                    let ys = points.map(\.y)
+                    guard let minX = xs.min(), let maxX = xs.max(),
+                          let minY = ys.min(), let maxY = ys.max() else { return nil }
+                    let width = max(0.001, Float(maxX - minX))
+                    let height = Float(maxY - minY)
+                    return max(0, min(1, (height / width - 0.08) / 0.28))
+                }
+                let eyeValues = [eyeOpenAmount(face.landmarks?.leftEye), eyeOpenAmount(face.landmarks?.rightEye)].compactMap { $0 }
+                if !eyeValues.isEmpty {
+                    eyeOpenness = eyeValues.reduce(0, +) / Float(eyeValues.count)
+                    eyesTracked = true
+                }
                 if let lips = face.landmarks?.outerLips, lips.pointCount >= 6 {
                     let normPts = lips.normalizedPoints
                     var minY: CGFloat = 1, maxY: CGFloat = 0
@@ -330,6 +355,7 @@ final class ExpressionTracker: @unchecked Sendable {
             let s = prev.detected ? (prev.smileAmount * (1 - a) + smile * a) : smile
             let f = prev.detected ? (prev.frownAmount * (1 - a) + frown * a) : frown
             let m = prev.detected ? (prev.mouthOpenAmount * (1 - a) + mouthOpen * a) : mouthOpen
+            let eyes = prev.detected ? (prev.eyeOpenness * (1 - a) + eyeOpenness * a) : eyeOpenness
             let sp = prev.detected ? (prev.armSpread * (1 - a) + armSpread * a) : armSpread
             let ah = prev.detected ? (prev.armHeight * (1 - a) + armHeight * a) : armHeight
             let rh = prev.detected ? (prev.reachHeight * (1 - a) + reachHeight * a) : reachHeight
@@ -344,6 +370,8 @@ final class ExpressionTracker: @unchecked Sendable {
                 frownAmount: f,
                 mouthOpenAmount: m,
                 browRaiseAmount: ah,
+                eyeOpenness: eyes,
+                eyesTracked: eyesTracked,
                 headTilt: ht,
                 distanceMeters: dist,
                 armSpread: sp,

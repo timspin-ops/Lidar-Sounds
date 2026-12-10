@@ -123,6 +123,8 @@ struct ExpressionState: Equatable, Sendable {
     var frownAmount: Float = 0
     var mouthOpenAmount: Float = 0
     var browRaiseAmount: Float = 0
+    var eyeOpenness: Float = 1
+    var eyesTracked: Bool = false
     var headTilt: Float = 0
     var distanceMeters: Float = 0.55
     var armSpread: Float = 0
@@ -521,16 +523,16 @@ struct AudioEffectSlot: Equatable, Sendable {
 
 /// Fixed-layout value type (zero heap allocations) so it can cross the audio lock safely.
 struct AudioEffectsRack: Equatable, Sendable {
-    var reverb = AudioEffectSlot(enabled: true, amount: 0.52, motionMod: 0.45)
-    var delay = AudioEffectSlot(enabled: true, amount: 0.36, motionMod: 0.40)
-    var echo = AudioEffectSlot(enabled: true, amount: 0.34, motionMod: 0.45)
-    var chorus = AudioEffectSlot(enabled: true, amount: 0.34, motionMod: 0.35)
+    var reverb = AudioEffectSlot(enabled: true, amount: 0.40, motionMod: 0.30)
+    var delay = AudioEffectSlot(enabled: false, amount: 0.24, motionMod: 0.25)
+    var echo = AudioEffectSlot(enabled: true, amount: 0.22, motionMod: 0.25)
+    var chorus = AudioEffectSlot(enabled: true, amount: 0.18, motionMod: 0.20)
     var flanger = AudioEffectSlot(enabled: false, amount: 0.25, motionMod: 0.50)
     var phaser = AudioEffectSlot(enabled: false, amount: 0.32, motionMod: 0.55)
     var distortion = AudioEffectSlot(enabled: false, amount: 0.22, motionMod: 0.60)
     var bitcrush = AudioEffectSlot(enabled: false, amount: 0.20, motionMod: 0.50)
-    var tapeSaturation = AudioEffectSlot(enabled: true, amount: 0.30, motionMod: 0.35)
-    var autoPan = AudioEffectSlot(enabled: true, amount: 0.28, motionMod: 0.65)
+    var tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.30, motionMod: 0.35)
+    var autoPan = AudioEffectSlot(enabled: false, amount: 0.28, motionMod: 0.65)
     var spatialAudio = AudioEffectSlot(enabled: true, amount: 0.85, motionMod: 0.50)
 
     static let musicalDefault = AudioEffectsRack()
@@ -717,15 +719,15 @@ struct HandChannelConfig: Identifiable, Equatable, Sendable {
 
 enum GestureEffectTarget: String, CaseIterable, Identifiable, Sendable {
     case off = "Off"
-    case pitch = "Pitch"
-    case filterCutoff = "Filter"
+    case pitch = "Pitch / Frequency"
+    case filterCutoff = "Filter Cutoff"
     case volume = "Volume"
     case resonance = "Resonance"
-    case echo = "Echo"
-    case reverb = "Reverb"
+    case echo = "Echo Amount"
+    case reverb = "Reverb Amount"
     case vibrato = "Vibrato"
-    case arpSpeed = "Arp Speed"
-    case synthEngine = "Synth Sound"
+    case arpSpeed = "Arpeggiator Speed"
+    case synthEngine = "Synth Engine"
     case musicalKey = "Musical Key"
 
     var id: String { rawValue }
@@ -736,7 +738,7 @@ struct GestureMappingConfig: Equatable, Sendable {
     var handDistanceTarget: GestureEffectTarget = .pitch
     var handHeightTarget: GestureEffectTarget = .volume
     var fingerCountTarget: GestureEffectTarget = .filterCutoff
-    var handSizeTarget: GestureEffectTarget = .resonance
+    var handSizeTarget: GestureEffectTarget = .off
     var twoHandSpreadTarget: GestureEffectTarget = .filterCutoff
 
     // Face gesture mappings
@@ -744,6 +746,7 @@ struct GestureMappingConfig: Equatable, Sendable {
     var smileTarget: GestureEffectTarget = .echo
     var browRaiseTarget: GestureEffectTarget = .reverb
     var headTiltTarget: GestureEffectTarget = .pitch
+    var eyeOpennessTarget: GestureEffectTarget = .off
 }
 
 struct FaceCalibrationConfig: Equatable, Sendable {
@@ -760,6 +763,7 @@ struct FaceCalibrationConfig: Equatable, Sendable {
 struct TrackedHandState: Equatable, Sendable {
     var slotIndex: Int = 0
     var detected: Bool = false
+    var isOutOfRange: Bool = false
     var screenPosition: SIMD2<Float> = SIMD2<Float>(0.5, 0.5)
     var distanceMeters: Float = 0.25
     var heightNormalized: Float = 0.5

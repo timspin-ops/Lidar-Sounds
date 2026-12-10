@@ -43,7 +43,8 @@ final class HandThereminTracker {
         timestamp: TimeInterval,
         maxHandCount: Int = 4,
         isFrontCamera: Bool = false,
-        maxRangeMeters: Float = 0.36
+        maxRangeMeters: Float = 0.36,
+        holdWhenLost: Bool = true
     ) {
         stateLock.lock()
         if isProcessingVision {
@@ -88,7 +89,9 @@ final class HandThereminTracker {
                     depthBuffer: resolvedDepthBuffer,
                     isFrontCamera: isFrontCamera
                 ) {
-                    rawHands.append(hand)
+                    if hand.distanceMeters <= maxRangeMeters {
+                        rawHands.append(hand)
+                    }
                 }
             }
 
@@ -126,6 +129,7 @@ final class HandThereminTracker {
                     usedFallback = true
                 }
             }
+            rawHands.removeAll { $0.distanceMeters > maxRangeMeters }
 
             self.stateLock.lock()
             defer { self.stateLock.unlock() }
@@ -150,6 +154,15 @@ final class HandThereminTracker {
                         bestSlot = s
                     }
                 }
+                if bestSlot < 0,
+                   let heldSlot = (0..<4)
+                    .filter({ !usedSlots.contains($0) && self.slotStates[$0].isOutOfRange })
+                    .min(by: {
+                        simd_length(rawHands[i].screenPosition - self.slotStates[$0].screenPosition)
+                            < simd_length(rawHands[i].screenPosition - self.slotStates[$1].screenPosition)
+                    }) {
+                    bestSlot = heldSlot
+                }
                 if bestSlot >= 0 {
                     assignedSlot[i] = bestSlot
                     usedSlots.insert(bestSlot)
@@ -173,12 +186,16 @@ final class HandThereminTracker {
                 self.slotLastSeen[slot] = timestamp
             }
 
-            // Brief 0.22s hold-over grace so fast hand crossovers don't drop channels abruptly
+            // Hold the last playable value after brief tracking loss to avoid abrupt note drops.
             for s in 0..<4 where !usedSlots.contains(s) {
                 if self.slotStates[s].detected && (timestamp - self.slotLastSeen[s]) > 0.22 {
-                    self.slotStates[s].detected = false
-                    self.slotStates[s].velocity = 0
-                    self.slotStates[s].acceleration = 0
+                    if holdWhenLost {
+                        self.slotStates[s].isOutOfRange = true
+                    } else {
+                        self.slotStates[s].velocity = 0
+                        self.slotStates[s].acceleration = 0
+                        self.slotStates[s].detected = false
+                    }
                 }
             }
 

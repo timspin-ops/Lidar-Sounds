@@ -587,6 +587,7 @@ final class MultiVoiceSoundscapeDSP {
 
     private let controlLock = UnfairLock()
     private var controlPacket = DSPControlPacket()
+    private var lastRenderedControlPacket = DSPControlPacket()
 
     private let telemetryLock = UnfairLock()
     private var telemetryWaveform = [Float](repeating: 0, count: 64)
@@ -740,12 +741,11 @@ final class MultiVoiceSoundscapeDSP {
         left: UnsafeMutablePointer<Float>,
         right: UnsafeMutablePointer<Float>
     ) {
-        var packet = DSPControlPacket()
+        var packet = lastRenderedControlPacket
         if controlLock.tryLock() {
             packet = controlPacket
+            lastRenderedControlPacket = packet
             controlLock.unlock()
-        } else {
-            packet = controlPacket
         }
 
         if packet.isMuted || packet.masterGain <= 0.0001 {

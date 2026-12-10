@@ -4,6 +4,7 @@ import UIKit
 
 struct SpatialSoundscapeView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @StateObject private var engine = SpatialSoundscapeEngine()
     var onClose: (() -> Void)? = nil
     var splashComplete: Bool = true
@@ -24,15 +25,6 @@ struct SpatialSoundscapeView: View {
             case .link: return "dot.radiowaves.left.and.right"
             case .studio: return "record.circle"
             }
-        }
-    }
-
-    private var loopTintColor: Color {
-        switch engine.loopState {
-        case .idle: return .white.opacity(0.65)
-        case .recording: return .red
-        case .playing: return .cyan
-        case .overdubbing: return .orange
         }
     }
 
@@ -165,7 +157,7 @@ struct SpatialSoundscapeView: View {
     // MARK: - Futuristic Canvas Visualizer
 
     private var soundscapeFieldCanvas: some View {
-        TimelineView(.animation) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let motion = engine.motionSnapshot
             let audioLevel = min(1.0, (engine.meterLeft + engine.meterRight) * 0.6 + motion.motionMagnitude * 0.5)
@@ -876,8 +868,9 @@ struct SpatialSoundscapeView: View {
                 Text(engine.currentChordLabel)
                     .font(.system(size: 10, weight: .black, design: .monospaced))
                     .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .minimumScaleFactor(0.7)
                     .foregroundStyle(.black)
+                    .frame(width: 62)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(Color(red: 0.98, green: 0.74, blue: 0.20))
@@ -886,8 +879,9 @@ struct SpatialSoundscapeView: View {
                 Text(engine.activeNoteLabel)
                     .font(.system(size: 11, weight: .black, design: .monospaced))
                     .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .minimumScaleFactor(0.7)
                     .foregroundStyle(.cyan)
+                    .frame(width: 54)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
@@ -896,62 +890,44 @@ struct SpatialSoundscapeView: View {
 
             Spacer(minLength: 4)
 
-            Button {
-                engine.randomizeSetup()
-            } label: {
-                Image(systemName: "die.face.5.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.mint)
-                    .frame(width: 30, height: 30)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().stroke(Color.mint.opacity(0.35), lineWidth: 0.7))
-            }
-
-            Button {
-                engine.cycleLoop()
-            } label: {
-                Image(systemName: engine.loopState == .recording ? "record.circle.fill" : "repeat")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(loopTintColor)
-                    .frame(width: 32, height: 32)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().stroke(engine.loopState == .idle ? Color.white.opacity(0.22) : loopTintColor.opacity(0.7), lineWidth: 0.8))
-            }
-
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    terrainStyle = terrainStyle.next
+            Menu {
+                Button {
+                    engine.randomizeSetup()
+                } label: {
+                    Label("Randomize sound", systemImage: "die.face.5.fill")
+                }
+                Button {
+                    engine.cycleLoop()
+                } label: {
+                    Label("Loop: \(engine.loopState.rawValue)", systemImage: "repeat")
+                }
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        terrainStyle = terrainStyle.next
+                    }
+                } label: {
+                    Label("Visualization: \(terrainStyle.rawValue)", systemImage: terrainStyle.iconName)
+                }
+                Button {
+                    engine.showCameraFeed.toggle()
+                } label: {
+                    Label(engine.showCameraFeed ? "Hide camera view" : "Show camera view", systemImage: "camera")
+                }
+                Button {
+                    engine.toggleMute()
+                } label: {
+                    Label(engine.isMuted ? "Unmute audio" : "Mute audio", systemImage: engine.isMuted ? "speaker.wave.2.fill" : "speaker.slash.fill")
                 }
             } label: {
-                Image(systemName: terrainStyle.iconName)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(terrainStyle == .off ? .white.opacity(0.55) : .cyan)
-                    .frame(width: 32, height: 32)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().stroke(terrainStyle == .off ? Color.white.opacity(0.22) : Color.cyan.opacity(0.45), lineWidth: 0.7))
+                Label("TOOLS", systemImage: "ellipsis.circle")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.cyan)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 7)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.cyan.opacity(0.35), lineWidth: 0.7))
             }
-
-            Button {
-                engine.showCameraFeed.toggle()
-            } label: {
-                Image(systemName: engine.showCameraFeed ? "camera.fill" : "moon.stars.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
-            }
-
-            Button {
-                engine.toggleMute()
-            } label: {
-                Image(systemName: engine.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(engine.isMuted ? .red : .cyan)
-                    .frame(width: 32, height: 32)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
-            }
+            .accessibilityHint("Sound, loop, visualization, camera, and mute controls")
         }
     }
 
@@ -959,8 +935,8 @@ struct SpatialSoundscapeView: View {
         switch engine.mode {
         case .motionSonification: return "Move or touch orb · Smile/Mouth sweeps"
         case .multiLayer: return "Wave in zones or touch orb"
-        case .theremin: return "Move hand · Spread 2 hands · Fingers"
-        case .dualHandTheremin: return "2–4 hands in air · Spread apart"
+        case .theremin: return "Distance = pitch · Height = volume"
+        case .dualHandTheremin: return "Right hand = pitch · Left hand = volume"
         case .environmentalOrchestra: return "Point rear LiDAR at room & sweep"
         case .expression: return "Open mouth wide · Smile · Hands"
         }
@@ -968,7 +944,17 @@ struct SpatialSoundscapeView: View {
 
     private var sensorContextBar: some View {
         let isFront = engine.sensorSource == .frontTrueDepth && !engine.isUpsideDownThereminActive && engine.isTrueDepthSupported
-        let hand = engine.handSnapshot.primaryHand
+        let isHandMode = engine.mode == .theremin || engine.mode == .dualHandTheremin
+        let hasHeldHand = engine.handSnapshot.hands.contains(where: \.isOutOfRange)
+        let hasDetectedHand = engine.handSnapshot.handCount > 0
+        let hasTouchInput = engine.activeTouchNormalized != nil
+        let statusText = hasHeldHand
+            ? "OUT OF RANGE · HOLDING LAST VALUE"
+            : (hasDetectedHand
+                ? "HAND DETECTED · \(modeHintText)"
+                : (hasTouchInput
+                    ? "TOUCH INPUT · \(modeHintText)"
+                    : (isHandMode ? "NO HAND · MOVE INTO RANGE" : modeHintText)))
         return HStack(spacing: 6) {
             Button {
                 engine.sensorSource = isFront ? .rearLiDAR : .frontTrueDepth
@@ -988,10 +974,12 @@ struct SpatialSoundscapeView: View {
                 .clipShape(Capsule())
             }
 
-            Text(hand.detected ? "\(hand.fingerCount)F · \(modeHintText)" : modeHintText)
-                .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.78))
-                .lineLimit(1)
+            Text(statusText)
+                .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                .foregroundStyle(hasHeldHand || (isHandMode && !hasDetectedHand && !hasTouchInput) ? .orange : .white.opacity(0.78))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             Spacer(minLength: 4)
 
@@ -1110,6 +1098,9 @@ struct SpatialSoundscapeView: View {
             expressionBadge(title: "SMILE", value: e.smileAmount, color: Color(red: 0.98, green: 0.78, blue: 0.22))
             expressionBadge(title: "FROWN", value: e.frownAmount, color: .purple)
             expressionBadge(title: "MOUTH", value: e.mouthOpenAmount, color: .cyan)
+            if e.eyesTracked {
+                expressionBadge(title: "EYES", value: e.eyeOpenness, color: .mint)
+            }
             if e.source == .frontTrueDepth {
                 expressionBadge(title: "BROW", value: e.browRaiseAmount, color: .mint)
             } else {
@@ -1177,7 +1168,7 @@ struct SpatialSoundscapeView: View {
                 }
                 .padding(.bottom, 4)
             }
-            .frame(maxHeight: 275)
+            .frame(maxHeight: verticalSizeClass == .compact ? 210 : 350)
         }
         .padding(12)
         .background(.ultraThinMaterial)
@@ -1290,6 +1281,11 @@ struct SpatialSoundscapeView: View {
             }
 
             VStack(spacing: 6) {
+                Text("Theremin: hand distance controls pitch; hand height controls loudness. Values stay held if tracking is lost.")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 labeledSlider(
                     title: "THEREMIN PLAY RANGE",
                     value: $engine.thereminRangeMeters,
@@ -1297,10 +1293,22 @@ struct SpatialSoundscapeView: View {
                     display: String(format: "%.1f ft (%d cm)", engine.thereminRangeMeters * 3.28084, Int((engine.thereminRangeMeters * 100).rounded()))
                 )
                 labeledSlider(
-                    title: "SCALE QUANTIZE / GLIDE",
+                    title: "LOWEST PITCH",
+                    value: $engine.thereminMinFrequencyHz,
+                    range: 55...220,
+                    display: String(format: "%.0f Hz", engine.thereminMinFrequencyHz)
+                )
+                labeledSlider(
+                    title: "FILTER RESONANCE",
+                    value: $engine.thereminResonance,
+                    range: 0.02...0.75,
+                    display: "\(Int((engine.thereminResonance * 100).rounded()))%"
+                )
+                labeledSlider(
+                    title: "PITCH SNAP (0% = SMOOTH)",
                     value: $engine.pitchQuantizeAmount,
                     range: 0...1,
-                    display: "\(Int((engine.pitchQuantizeAmount * 100).rounded()))%"
+                    display: engine.pitchQuantizeAmount < 0.01 ? "Smooth" : "\(Int((engine.pitchQuantizeAmount * 100).rounded()))%"
                 )
                 labeledSlider(
                     title: "TINY MOVEMENT AMPLIFICATION",
@@ -1308,6 +1316,12 @@ struct SpatialSoundscapeView: View {
                     range: 1...5,
                     display: String(format: "%.1fx", engine.tinyMovementBoost)
                 )
+                Toggle("Closer hand = higher pitch", isOn: $engine.closerRaisesPitch)
+                    .font(.system(size: 10, weight: .semibold))
+                    .tint(.cyan)
+                Toggle("Hold last sound when hand is lost", isOn: $engine.holdHandWhenLost)
+                    .font(.system(size: 10, weight: .semibold))
+                    .tint(.mint)
             }
 
             Divider().background(Color.white.opacity(0.14))
@@ -1321,6 +1335,10 @@ struct SpatialSoundscapeView: View {
                 }
 
                 if engine.arpeggiator.enabled {
+                    Text("Arpeggiator plays locally and sends each step as a MIDI note.")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         Picker("Pattern", selection: $engine.arpeggiator.pattern) {
                             ForEach(ArpPattern.allCases) { pat in
@@ -1549,7 +1567,7 @@ private struct LinkConsoleSection: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
             }
 
-            Text("BLUETOOTH MIDI · MPE · WI-FI OSC")
+            Text("MIDI NOTES · CC · WI-FI OSC")
                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.55))
 
@@ -1561,6 +1579,10 @@ private struct LinkConsoleSection: View {
                 Toggle("MPE Expressive (Pitch + CC74 Slide + Pressure)", isOn: $output.mpeEnabled)
                     .font(.system(size: 11, weight: .semibold))
                     .tint(.mint)
+                Text("Standard MIDI notes are the default for GarageBand. Enable MPE only for an MPE instrument.")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.68))
+                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 8) {
                     Button {
@@ -1862,6 +1884,7 @@ private struct StudioConsoleSection: View {
                 gestureMapRow("Smile", target: $engine.gestureMapping.smileTarget)
                 gestureMapRow("Brow Raise", target: $engine.gestureMapping.browRaiseTarget)
                 gestureMapRow("Head Tilt", target: $engine.gestureMapping.headTiltTarget)
+                gestureMapRow("Eyes Open", target: $engine.gestureMapping.eyeOpennessTarget)
             }
             .padding(9)
             .background(Color.white.opacity(0.06))
@@ -1876,16 +1899,39 @@ private struct StudioConsoleSection: View {
             Text(title)
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.85))
-                .lineLimit(1)
-            Spacer()
-            Picker(title, selection: target) {
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Menu {
                 ForEach(GestureEffectTarget.allCases) { t in
-                    Text(t.rawValue).tag(t)
+                    Button {
+                        target.wrappedValue = t
+                    } label: {
+                        if target.wrappedValue == t {
+                            Label(t.rawValue, systemImage: "checkmark")
+                        } else {
+                            Text(t.rawValue)
+                        }
+                    }
                 }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(target.wrappedValue.rawValue)
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                }
+                .foregroundStyle(.cyan)
+                .frame(maxWidth: 132, alignment: .trailing)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(Color.cyan.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
             }
-            .pickerStyle(.menu)
-            .tint(.cyan)
+            .accessibilityLabel("\(title) controls \(target.wrappedValue.rawValue)")
         }
+        .padding(.vertical, 2)
     }
 }
 

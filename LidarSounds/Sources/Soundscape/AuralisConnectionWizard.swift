@@ -212,6 +212,10 @@ struct AuralisConnectionWizard: View {
                 Toggle("MPE Expressive (Slide + Pitch Bend)", isOn: $output.mpeEnabled)
                     .font(.system(size: 11, weight: .semibold))
                     .tint(.mint)
+                Text("Standard MIDI notes are selected by default for GarageBand. Turn on MPE only for MPE-compatible instruments.")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 8) {
                     Button {
@@ -353,7 +357,7 @@ struct AuralisConnectionWizard: View {
             infoBox(
                 title: "Map Actions to Your External Synth",
                 items: [
-                    "Choose which MIDI CC each gesture sends (Filter Cutoff, Resonance, Volume, Echo, Mod Wheel).",
+                    "Choose which MIDI CC each gesture sends (filter cutoff, resonance, volume, echo, mod wheel, and more).",
                     "Tip: Put your synth knob into 'MIDI Learn' mode, then tap 'Learn' next to any gesture!"
                 ]
             )
@@ -365,34 +369,57 @@ struct AuralisConnectionWizard: View {
             ccRow("Mouth Open (Face)", target: $output.mapping.mouthOpenCC)
             ccRow("Smile (Face)", target: $output.mapping.smileCC)
             ccRow("Brow Raise (Face)", target: $output.mapping.browCC)
+            ccRow("Eyes Open (Face)", target: $output.mapping.eyeOpennessCC)
             ccRow("LiDAR Room Motion", target: $output.mapping.lidarMotionCC)
         }
     }
 
     private func ccRow(_ title: String, target: Binding<MIDICCTarget>) -> some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-            Spacer()
-            Picker(title, selection: target) {
-                ForEach(MIDICCTarget.allCases) { cc in
-                    Text(cc.label).tag(cc)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button("Learn") {
+                    output.sendLearnPulse(cc: target.wrappedValue)
                 }
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.cyan.opacity(0.22))
+                .foregroundStyle(.cyan)
+                .clipShape(Capsule())
             }
-            .pickerStyle(.menu)
-            .tint(.cyan)
-
-            Button("Learn") {
-                output.sendLearnPulse(cc: target.wrappedValue)
+            Menu {
+                ForEach(MIDICCTarget.allCases) { cc in
+                    Button {
+                        target.wrappedValue = cc
+                    } label: {
+                        if target.wrappedValue == cc {
+                            Label(cc.label, systemImage: "checkmark")
+                        } else {
+                            Text(cc.label)
+                        }
+                    }
+                }
+            } label: {
+                HStack {
+                    Text(target.wrappedValue.label)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .foregroundStyle(.cyan)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.cyan.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
             }
-            .font(.system(size: 9, weight: .bold, design: .monospaced))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color.cyan.opacity(0.22))
-            .foregroundStyle(.cyan)
-            .clipShape(Capsule())
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
