@@ -38,6 +38,7 @@ struct ExternalMIDIMapping: Equatable, Sendable {
     var handHeightCC: MIDICCTarget = .expression
     var fingersCC: MIDICCTarget = .cutoff
     var handSizeCC: MIDICCTarget = .resonance
+    var twoHandSpreadCC: MIDICCTarget = .cutoff
     var mouthOpenCC: MIDICCTarget = .cutoff
     var smileCC: MIDICCTarget = .reverb
     var browCC: MIDICCTarget = .echo
@@ -262,7 +263,9 @@ final class ExternalOutputBridge: ObservableObject {
         timbre: Float,
         expr: ExpressionState,
         hand: TrackedHandState? = nil,
-        lidarMotion: Float = 0
+        lidarMotion: Float = 0,
+        handCount: Int = 0,
+        twoHandSpread: Float = 0
     ) {
         let clampedEnergy = max(0, min(1, energy))
         let midiFloat: Float = frequencyHz > 16
@@ -306,6 +309,9 @@ final class ExternalOutputBridge: ObservableObject {
                     sendMappedCC(mapping.fingersCC, normValue: Float(hand.fingerCount) / 5.0, channel: ch)
                     sendMappedCC(mapping.handSizeCC, normValue: hand.handSize, channel: ch)
                 }
+                if handCount >= 2 {
+                    sendMappedCC(mapping.twoHandSpreadCC, normValue: twoHandSpread, channel: ch)
+                }
                 if expr.detected {
                     sendMappedCC(mapping.mouthOpenCC, normValue: expr.mouthOpenAmount, channel: ch)
                     sendMappedCC(mapping.smileCC, normValue: expr.smileAmount, channel: ch)
@@ -323,7 +329,7 @@ final class ExternalOutputBridge: ObservableObject {
             sendOSC(address: "/auralis/motion", floats: [max(clampedEnergy, lidarMotion), pan, cutoffNorm])
             sendOSC(address: "/auralis/expr", floats: [expr.smileAmount, expr.mouthOpenAmount, expr.headTilt])
             if let hand, hand.detected {
-                sendOSC(address: "/auralis/hand", floats: [Float(hand.fingerCount) / 5.0, hand.handSize, hand.heightNormalized])
+                sendOSC(address: "/auralis/hand", floats: [Float(hand.fingerCount) / 5.0, hand.handSize, hand.heightNormalized, twoHandSpread])
             }
         }
     }

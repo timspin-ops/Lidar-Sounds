@@ -361,6 +361,7 @@ struct AuralisConnectionWizard: View {
             ccRow("Hand Height (Theremin)", target: $output.mapping.handHeightCC)
             ccRow("Fingers Up (0–5)", target: $output.mapping.fingersCC)
             ccRow("Hand Size", target: $output.mapping.handSizeCC)
+            ccRow("Hands Apart/Together", target: $output.mapping.twoHandSpreadCC)
             ccRow("Mouth Open (Face)", target: $output.mapping.mouthOpenCC)
             ccRow("Smile (Face)", target: $output.mapping.smileCC)
             ccRow("Brow Raise (Face)", target: $output.mapping.browCC)

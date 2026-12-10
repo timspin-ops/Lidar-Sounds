@@ -191,13 +191,17 @@ final class HandThereminTracker {
             let xSorted = activeHands.sorted { $0.screenPosition.x < $1.screenPosition.x }
             let primary = xSorted.last ?? TrackedHandState()
             let secondary = xSorted.count > 1 ? xSorted.first! : TrackedHandState()
+            let spread: Float = xSorted.count >= 2
+                ? max(0, min(1, (simd_length(primary.screenPosition - secondary.screenPosition) - 0.10) / 0.62))
+                : 0
 
             self.latestSnapshot = HandTrackingSnapshot(
                 primaryHand: primary,
                 secondaryHand: secondary,
                 hands: activeHands,
                 handCount: activeHands.count,
-                usedDepthFallback: usedFallback
+                usedDepthFallback: usedFallback,
+                twoHandSpread: spread
             )
         }
     }

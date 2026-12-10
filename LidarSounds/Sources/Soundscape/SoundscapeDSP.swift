@@ -356,8 +356,9 @@ private final class SynthVoiceDSP {
             let subTri = 1.0 - 4.0 * fabsf(phase2 - 0.5)
             let sub = subSin * 0.65 + subTri * 0.35
 
-            let mix = 0.36 * saw0 + 0.36 * saw1 + 0.22 * pwm * (0.25 + smoothTimbre * 0.75) + 0.30 * sub
-            raw = svfLowpass(mix, cutoffHz: smoothCutoff, resonance: max(0.18, target.resonance))
+            let mix = 0.26 * saw0 + 0.26 * saw1 + 0.14 * pwm * (0.25 + smoothTimbre * 0.75) + 0.44 * sub
+            let warmCut = target.resonance > 0.30 ? smoothCutoff : min(smoothCutoff, 4200.0)
+            raw = svfLowpass(mix, cutoffHz: warmCut, resonance: max(0.18, target.resonance))
 
         case .fmSynth:
             let ratio: Float = smoothTimbre > 0.6 ? 3.0 : 2.0

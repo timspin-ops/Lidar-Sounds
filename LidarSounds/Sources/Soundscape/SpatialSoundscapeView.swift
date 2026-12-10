@@ -49,8 +49,8 @@ struct SpatialSoundscapeView: View {
         ZStack {
             // Live camera feed background (world LiDAR or front TrueDepth) when toggled on
             let frontActive = engine.isTrueDepthSupported
-                && ((engine.mode == .expression && engine.expressionCameraSource == .frontTrueDepth)
-                    || ((engine.mode == .dualHandTheremin || engine.mode == .theremin) && engine.useFrontTrueDepthForHands && !engine.isUpsideDownThereminActive))
+                && engine.sensorSource == .frontTrueDepth
+                && !engine.isUpsideDownThereminActive
             let isExpressionHUD = engine.mode == .expression && engine.showCameraFeed
             if engine.showCameraFeed && (engine.isLiDARSupported || frontActive) {
                 SoundscapeARBackground(session: engine.arSession)
@@ -83,10 +83,7 @@ struct SpatialSoundscapeView: View {
 
             VStack(spacing: 8) {
                 topBar
-                if engine.mode == .theremin || engine.mode == .dualHandTheremin {
-                    thereminSensorPill
-                        .transition(.opacity)
-                }
+                sensorContextBar
                 if showModeStrip || consoleExpanded {
                     modeSelectorBar
                         .transition(.move(edge: .top).combined(with: .opacity))
@@ -617,8 +614,23 @@ struct SpatialSoundscapeView: View {
             }
         } else {
             drawHand(hands.primaryHand, label: "HAND A · PITCH", color: .cyan)
-            if engine.mode == .dualHandTheremin {
-                drawHand(hands.secondaryHand, label: "HAND B · TIMBRE", color: .orange)
+            if hands.secondaryHand.detected {
+                drawHand(hands.secondaryHand, label: "HAND B · SPREAD", color: .orange)
+                if hands.primaryHand.detected {
+                    let pA = CGPoint(x: CGFloat(hands.primaryHand.screenPosition.x) * size.width, y: CGFloat(hands.primaryHand.screenPosition.y) * size.height)
+                    let pB = CGPoint(x: CGFloat(hands.secondaryHand.screenPosition.x) * size.width, y: CGFloat(hands.secondaryHand.screenPosition.y) * size.height)
+                    var beam = Path()
+                    beam.move(to: pA)
+                    beam.addLine(to: pB)
+                    context.stroke(beam, with: .color(.mint.opacity(0.65)), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                    let mid = CGPoint(x: (pA.x + pB.x) * 0.5, y: (pA.y + pB.y) * 0.5 - 12)
+                    context.draw(
+                        Text("SPREAD \(Int(hands.twoHandSpread * 100))%")
+                            .font(.system(size: 9, weight: .black, design: .monospaced))
+                            .foregroundColor(.mint),
+                        at: mid
+                    )
+                }
             }
         }
     }
@@ -885,6 +897,17 @@ struct SpatialSoundscapeView: View {
             Spacer(minLength: 4)
 
             Button {
+                engine.randomizeSetup()
+            } label: {
+                Image(systemName: "die.face.5.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.mint)
+                    .frame(width: 30, height: 30)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().stroke(Color.mint.opacity(0.35), lineWidth: 0.7))
+            }
+
+            Button {
                 engine.cycleLoop()
             } label: {
                 Image(systemName: engine.loopState == .recording ? "record.circle.fill" : "repeat")
@@ -932,41 +955,56 @@ struct SpatialSoundscapeView: View {
         }
     }
 
-    private var thereminSensorPill: some View {
-        let isFront = engine.useFrontTrueDepthForHands && !engine.isUpsideDownThereminActive && engine.isTrueDepthSupported
+    private var modeHintText: String {
+        switch engine.mode {
+        case .motionSonification: return "Move or touch orb · Smile/Mouth sweeps"
+        case .multiLayer: return "Wave in zones or touch orb"
+        case .theremin: return "Move hand · Spread 2 hands · Fingers"
+        case .dualHandTheremin: return "2–4 hands in air · Spread apart"
+        case .environmentalOrchestra: return "Point rear LiDAR at room & sweep"
+        case .expression: return "Open mouth wide · Smile · Hands"
+        }
+    }
+
+    private var sensorContextBar: some View {
+        let isFront = engine.sensorSource == .frontTrueDepth && !engine.isUpsideDownThereminActive && engine.isTrueDepthSupported
         let hand = engine.handSnapshot.primaryHand
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             Button {
-                engine.useFrontTrueDepthForHands.toggle()
+                engine.sensorSource = isFront ? .rearLiDAR : .frontTrueDepth
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: isFront ? "faceid" : "sensor.tag.radiowaves.forward.fill")
-                        .font(.system(size: 10, weight: .bold))
-                    Text(isFront ? "TRUEDEPTH" : "REAR LIDAR")
+                        .font(.system(size: 9, weight: .bold))
+                    Text(isFront ? "FRONT" : "LIDAR")
                         .font(.system(size: 9, weight: .black, design: .monospaced))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
-                .padding(.horizontal, 9)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .foregroundStyle(.black)
                 .background(isFront ? Color.cyan : Color(red: 0.98, green: 0.74, blue: 0.20))
                 .clipShape(Capsule())
             }
 
-            Text(hand.detected ? "\(hand.fingerCount)F · SIZE \(Int(hand.handSize * 100))%" : "SHOW HAND")
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.8))
+            Text(hand.detected ? "\(hand.fingerCount)F · \(modeHintText)" : modeHintText)
+                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.78))
                 .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
 
-            Spacer()
+            Spacer(minLength: 4)
 
             Button {
-                showGuide = true
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    activeTab = .studio
+                    consoleExpanded = true
+                }
             } label: {
-                Text("GUIDE")
+                Text("MAP")
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(.cyan)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
@@ -1739,19 +1777,22 @@ private struct StudioConsoleSection: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("FACE CALIBRATION & TRUEDEPTH")
+                    Text("FACE CALIBRATION & SENSOR")
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
                         .foregroundStyle(.cyan)
                     Spacer()
-                    Text("MOUTH \(Int(engine.expressionState.mouthOpenAmount * 100))% · SMILE \(Int(engine.expressionState.smileAmount * 100))%")
+                    Text(engine.expressionState.detected ? "MOUTH \(Int(engine.expressionState.mouthOpenAmount * 100))% · SMILE \(Int(engine.expressionState.smileAmount * 100))%" : "NO FACE (USE FRONT)")
                         .font(.system(size: 8, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(engine.expressionState.detected ? .mint : .orange)
                         .lineLimit(1)
                 }
 
-                Toggle("TrueDepth Front Face + Hands (Theremin/4-Hand)", isOn: $engine.useFrontTrueDepthForHands)
-                    .font(.system(size: 10, weight: .semibold))
-                    .tint(.cyan)
+                Picker("Sensor", selection: $engine.sensorSource) {
+                    ForEach(SensorSourceMode.allCases) { s in
+                        Text(s.rawValue).tag(s)
+                    }
+                }
+                .pickerStyle(.segmented)
 
                 HStack(spacing: 8) {
                     Button("Set Neutral") {
@@ -1782,20 +1823,41 @@ private struct StudioConsoleSection: View {
                     Slider(value: $engine.faceCalibration.sensitivity, in: 0.8...3.2)
                         .tint(.cyan)
                 }
+
+                if !engine.calibrationFeedback.isEmpty {
+                    Text(engine.calibrationFeedback)
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.mint)
+                }
             }
             .padding(9)
             .background(Color.white.opacity(0.06))
             .clipShape(RoundedRectangle(cornerRadius: 10))
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("HAND & FACE GESTURE MAPPING")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.55))
+                HStack {
+                    Text("HAND & FACE GESTURE MAPPING")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Spacer()
+                    Button {
+                        engine.randomizeSetup()
+                    } label: {
+                        Label("Shuffle", systemImage: "die.face.5.fill")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.mint)
+                            .clipShape(Capsule())
+                    }
+                }
 
                 gestureMapRow("Hand Distance", target: $engine.gestureMapping.handDistanceTarget)
                 gestureMapRow("Hand Height", target: $engine.gestureMapping.handHeightTarget)
                 gestureMapRow("Fingers Up (0-5)", target: $engine.gestureMapping.fingerCountTarget)
                 gestureMapRow("Hand Size", target: $engine.gestureMapping.handSizeTarget)
+                gestureMapRow("Hands Apart/Together", target: $engine.gestureMapping.twoHandSpreadTarget)
                 gestureMapRow("Mouth Open", target: $engine.gestureMapping.mouthOpenTarget)
                 gestureMapRow("Smile", target: $engine.gestureMapping.smileTarget)
                 gestureMapRow("Brow Raise", target: $engine.gestureMapping.browRaiseTarget)

@@ -71,6 +71,12 @@ enum TerrainVisualStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum SensorSourceMode: String, CaseIterable, Identifiable, Sendable {
+    case frontTrueDepth = "FRONT"
+    case rearLiDAR = "REAR LIDAR"
+    var id: String { rawValue }
+}
+
 enum ExpressionCameraSource: String, CaseIterable, Identifiable, Sendable {
     case frontTrueDepth = "TrueDepth Face"
     case rearPerson = "Point at Person"
@@ -731,6 +737,7 @@ struct GestureMappingConfig: Equatable, Sendable {
     var handHeightTarget: GestureEffectTarget = .volume
     var fingerCountTarget: GestureEffectTarget = .filterCutoff
     var handSizeTarget: GestureEffectTarget = .resonance
+    var twoHandSpreadTarget: GestureEffectTarget = .filterCutoff
 
     // Face gesture mappings
     var mouthOpenTarget: GestureEffectTarget = .filterCutoff
@@ -769,6 +776,7 @@ struct HandTrackingSnapshot: Equatable, Sendable {
     var hands: [TrackedHandState] = []
     var handCount: Int = 0
     var usedDepthFallback: Bool = false
+    var twoHandSpread: Float = 0
 }
 
 struct ZoneMotionMetrics: Equatable, Sendable {
