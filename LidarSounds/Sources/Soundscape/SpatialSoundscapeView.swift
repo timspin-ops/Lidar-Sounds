@@ -1615,6 +1615,52 @@ private struct StudioConsoleSection: View {
                     .foregroundStyle(.cyan)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
             }
+
+            AuralisProCard(store: engine.store)
+        }
+    }
+}
+
+private struct AuralisProCard: View {
+    @ObservedObject var store: AuralisStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("AURALIS PRO")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.cyan)
+                Spacer()
+                Button("Restore") {
+                    Task { await store.restorePurchases() }
+                }
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.75))
+            }
+
+            HStack(spacing: 8) {
+                Text(store.statusMessage)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                if !store.isProUnlocked, let pro = store.products.first {
+                    Button("Upgrade \(pro.displayPrice)") {
+                        Task { await store.purchase(pro) }
+                    }
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.cyan)
+                    .foregroundStyle(.black)
+                    .clipShape(Capsule())
+                }
+            }
+        }
+        .padding(9)
+        .background(Color.white.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .task {
+            await store.loadProducts()
         }
     }
 }

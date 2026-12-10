@@ -859,6 +859,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
 
     let arSession = ARSession()
     let externalOutput = ExternalOutputBridge()
+    let store = AuralisStore()
     nonisolated let loopRecorder = AudioLoopRecorder(sampleRate: 44100.0)
     nonisolated private let bridge = SoundscapePipelineBridge(sampleRate: 44100.0)
 

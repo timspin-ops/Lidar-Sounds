@@ -42,7 +42,7 @@ struct SoundscapeSplashView: View {
                     Spacer()
 
                     VStack(spacing: 8) {
-                        Text("LIDAR SOUNDS")
+                        Text("AURALIS")
                             .font(.system(size: 34, weight: .black, design: .rounded))
                             .tracking(4)
                             .foregroundStyle(

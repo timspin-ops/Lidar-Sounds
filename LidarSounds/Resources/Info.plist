@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Lidar Sounds</string>
+	<string>Auralis</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -25,7 +25,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Lidar Sounds uses LiDAR, TrueDepth, and the camera to turn real-world motion, hands, and body expression into spatial synthesizer music.</string>
+	<string>Auralis uses LiDAR, TrueDepth, and the camera to turn real-world motion, hands, and body expression into spatial synthesizer music.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Auralis uses Bluetooth to connect wirelessly to MIDI synthesizers and iPads.</string>
 	<key>NSLocalNetworkUsageDescription</key>
