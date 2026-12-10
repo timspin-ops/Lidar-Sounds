@@ -27,7 +27,7 @@ struct SpatialSoundscapeView: View {
             // Live camera feed background (world LiDAR or front TrueDepth) when toggled on
             let frontActive = engine.isTrueDepthSupported
                 && ((engine.mode == .expression && engine.expressionCameraSource == .frontTrueDepth)
-                    || (engine.mode == .dualHandTheremin && engine.useFrontTrueDepthForHands))
+                    || ((engine.mode == .dualHandTheremin || engine.mode == .theremin) && engine.useFrontTrueDepthForHands && !engine.isUpsideDownThereminActive))
             let isExpressionHUD = engine.mode == .expression && engine.showCameraFeed
             if engine.showCameraFeed && (engine.isLiDARSupported || frontActive) {
                 SoundscapeARBackground(session: engine.arSession)
@@ -188,6 +188,9 @@ struct SpatialSoundscapeView: View {
                         samples: engine.waveformSamples,
                         level: audioLevel
                     )
+                    if engine.handSnapshot.handCount > 0 {
+                        drawThereminReticles(context: &context, size: size, hands: engine.handSnapshot)
+                    }
                 }
 
                 // 3. Subtle lower stereo oscilloscope ribbon
@@ -541,7 +544,7 @@ struct SpatialSoundscapeView: View {
             let innerRect = CGRect(x: pt.x - 10, y: pt.y - 10, width: 20, height: 20)
             context.fill(Path(ellipseIn: innerRect), with: .color(color))
 
-            let readout = Text(String(format: "%@ · %.0fcm", label, hand.distanceMeters * 100))
+            let readout = Text(String(format: "%@ · %dF · %.0fcm", label, hand.fingerCount, hand.distanceMeters * 100))
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundColor(.white)
             context.draw(readout, at: CGPoint(x: pt.x, y: pt.y - outerR - 12))
@@ -771,35 +774,39 @@ struct SpatialSoundscapeView: View {
     // MARK: - VisionOS Floating Glass HUD & Dock
 
     private var topBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 5) {
             if let onClose {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 32, height: 32)
                         .background(.ultraThinMaterial, in: Circle())
                         .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
                 }
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Circle()
                     .fill(engine.isAudioRunning && !engine.isMuted ? Color.cyan : Color.orange)
                     .frame(width: 6, height: 6)
                 Text("AURALIS")
-                    .font(.system(size: 11, weight: .black, design: .monospaced))
-                    .tracking(2.0)
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .tracking(1.4)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(.white)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
             .background(.ultraThinMaterial, in: Capsule())
             .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
 
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Text(engine.currentChordLabel)
                     .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(.black)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -807,15 +814,17 @@ struct SpatialSoundscapeView: View {
                     .clipShape(Capsule())
 
                 Text(engine.activeNoteLabel)
-                    .font(.system(size: 12, weight: .black, design: .monospaced))
+                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(.cyan)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
             .background(.ultraThinMaterial, in: Capsule())
             .overlay(Capsule().stroke(Color.cyan.opacity(0.28), lineWidth: 0.7))
 
-            Spacer()
+            Spacer(minLength: 4)
 
             Button {
                 engine.cycleLoop()
@@ -827,9 +836,9 @@ struct SpatialSoundscapeView: View {
                 case .overdubbing: .orange
                 }
                 Image(systemName: engine.loopState == .recording ? "record.circle.fill" : "repeat")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(loopColor)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 32, height: 32)
                     .background(.ultraThinMaterial, in: Circle())
                     .overlay(Circle().stroke(engine.loopState == .idle ? Color.white.opacity(0.22) : loopColor.opacity(0.7), lineWidth: 0.8))
             }
@@ -840,9 +849,9 @@ struct SpatialSoundscapeView: View {
                 }
             } label: {
                 Image(systemName: terrainStyle.iconName)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(terrainStyle == .off ? .white.opacity(0.55) : .cyan)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 32, height: 32)
                     .background(.ultraThinMaterial, in: Circle())
                     .overlay(Circle().stroke(terrainStyle == .off ? Color.white.opacity(0.22) : Color.cyan.opacity(0.45), lineWidth: 0.7))
             }
@@ -851,9 +860,9 @@ struct SpatialSoundscapeView: View {
                 engine.showCameraFeed.toggle()
             } label: {
                 Image(systemName: engine.showCameraFeed ? "camera.fill" : "moon.stars.fill")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 32, height: 32)
                     .background(.ultraThinMaterial, in: Circle())
                     .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
             }
@@ -862,9 +871,9 @@ struct SpatialSoundscapeView: View {
                 engine.toggleMute()
             } label: {
                 Image(systemName: engine.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(engine.isMuted ? .red : .cyan)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 32, height: 32)
                     .background(.ultraThinMaterial, in: Circle())
                     .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
             }
@@ -952,14 +961,16 @@ struct SpatialSoundscapeView: View {
 
     private func dockButton(title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 3) {
+            VStack(spacing: 2) {
                 Image(systemName: icon)
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 11, weight: .bold))
                 Text(title)
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(active ? .black : .white.opacity(0.9))
-            .padding(.horizontal, 7)
+            .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
             .background(active ? Color.cyan : Color.white.opacity(0.08))
             .clipShape(Capsule())
@@ -1035,7 +1046,7 @@ struct SpatialSoundscapeView: View {
                 }
                 .padding(.bottom, 4)
             }
-            .frame(maxHeight: 235)
+            .frame(maxHeight: 275)
         }
         .padding(12)
         .background(.ultraThinMaterial)
@@ -1166,11 +1177,6 @@ struct SpatialSoundscapeView: View {
                     range: 1...5,
                     display: String(format: "%.1fx", engine.tinyMovementBoost)
                 )
-
-                Toggle("Directional Motion Swish (L ↔ R)", isOn: $engine.swishEnabled)
-                    .font(.system(size: 10, weight: .semibold))
-                    .tint(.cyan)
-                    .padding(.top, 2)
             }
 
             Divider().background(Color.white.opacity(0.14))
@@ -1607,7 +1613,7 @@ private struct StudioConsoleSection: View {
             Button {
                 engine.calibrateSensors()
             } label: {
-                Label("Calibrate Sensors (Zero Motion & Pose)", systemImage: "scope")
+                Label("Calibrate Motion & Pose", systemImage: "scope")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
@@ -1616,7 +1622,92 @@ private struct StudioConsoleSection: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
             }
 
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("FACE CALIBRATION & TRUEDEPTH")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.cyan)
+                    Spacer()
+                    Text("MOUTH \(Int(engine.expressionState.mouthOpenAmount * 100))% · SMILE \(Int(engine.expressionState.smileAmount * 100))%")
+                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1)
+                }
+
+                Toggle("TrueDepth Front Face + Hands (Theremin/4-Hand)", isOn: $engine.useFrontTrueDepthForHands)
+                    .font(.system(size: 10, weight: .semibold))
+                    .tint(.cyan)
+
+                HStack(spacing: 8) {
+                    Button("Set Neutral") {
+                        engine.calibrateFaceNeutral()
+                    }
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(Color.white.opacity(0.12))
+                    .foregroundStyle(.white)
+                    .clipShape(Capsule())
+
+                    Button("Set Wide Mouth") {
+                        engine.calibrateFaceWide()
+                    }
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(Color.cyan)
+                    .foregroundStyle(.black)
+                    .clipShape(Capsule())
+                }
+
+                HStack(spacing: 8) {
+                    Text(String(format: "SENS %.1fx", engine.faceCalibration.sensitivity))
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.cyan)
+                    Slider(value: $engine.faceCalibration.sensitivity, in: 0.8...3.2)
+                        .tint(.cyan)
+                }
+            }
+            .padding(9)
+            .background(Color.white.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("HAND & FACE GESTURE MAPPING")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.55))
+
+                gestureMapRow("Hand Distance", target: $engine.gestureMapping.handDistanceTarget)
+                gestureMapRow("Hand Height", target: $engine.gestureMapping.handHeightTarget)
+                gestureMapRow("Fingers Up (0-5)", target: $engine.gestureMapping.fingerCountTarget)
+                gestureMapRow("Hand Size", target: $engine.gestureMapping.handSizeTarget)
+                gestureMapRow("Mouth Open", target: $engine.gestureMapping.mouthOpenTarget)
+                gestureMapRow("Smile", target: $engine.gestureMapping.smileTarget)
+                gestureMapRow("Brow Raise", target: $engine.gestureMapping.browRaiseTarget)
+                gestureMapRow("Head Tilt", target: $engine.gestureMapping.headTiltTarget)
+            }
+            .padding(9)
+            .background(Color.white.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+
             AuralisProCard(store: engine.store)
+        }
+    }
+
+    private func gestureMapRow(_ title: String, target: Binding<GestureEffectTarget>) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(1)
+            Spacer()
+            Picker(title, selection: target) {
+                ForEach(GestureEffectTarget.allCases) { t in
+                    Text(t.rawValue).tag(t)
+                }
+            }
+            .pickerStyle(.menu)
+            .tint(.cyan)
         }
     }
 }

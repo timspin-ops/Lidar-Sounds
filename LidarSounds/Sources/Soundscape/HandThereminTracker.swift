@@ -364,15 +364,57 @@ final class HandThereminTracker {
             pinchOpenness = max(0, min(1, (pinchDist - 0.02) / 0.14))
         }
 
+        // Mirror X for front TrueDepth camera so user's Left hand stays on Left side of screen
+        let screenCenter = isFrontCamera ? SIMD2<Float>(1.0 - center.x, center.y) : center
+
+        // Bounding diagonal across recognized hand joints -> normalized handSize (0...1)
+        var minX: Float = 1, maxX: Float = 0, minY: Float = 1, maxY: Float = 0
+        for (_, pt) in points where pt.confidence > 0.15 {
+            let fx = Float(pt.location.x)
+            let fy = Float(pt.location.y)
+            minX = min(minX, fx); maxX = max(maxX, fx)
+            minY = min(minY, fy); maxY = max(maxY, fy)
+        }
+        let span = maxX > minX ? hypotf(maxX - minX, maxY - minY) : 0.16
+        let handSize = max(0, min(1, (span - 0.08) / 0.28))
+
+        // Count extended fingers (0...5) relative to wrist anchor
+        var fingerCount = 0
+        if let wrist = points[.wrist], wrist.confidence > 0.12 {
+            let wx = Float(wrist.location.x)
+            let wy = Float(wrist.location.y)
+            let pairs: [(VNHumanHandPoseObservation.JointName, VNHumanHandPoseObservation.JointName, Float)] = [
+                (.thumbTip, .thumbMP, 1.06),
+                (.indexTip, .indexPIP, 1.12),
+                (.middleTip, .middlePIP, 1.12),
+                (.ringTip, .ringPIP, 1.12),
+                (.littleTip, .littlePIP, 1.12)
+            ]
+            for (tipKey, jointKey, ratio) in pairs {
+                if let tip = points[tipKey], let jnt = points[jointKey],
+                   tip.confidence > 0.15, jnt.confidence > 0.15 {
+                    let dTip = hypotf(Float(tip.location.x) - wx, Float(tip.location.y) - wy)
+                    let dJnt = hypotf(Float(jnt.location.x) - wx, Float(jnt.location.y) - wy)
+                    if dTip > dJnt * ratio {
+                        fingerCount += 1
+                    }
+                }
+            }
+        } else {
+            fingerCount = 5
+        }
+
         return TrackedHandState(
             slotIndex: 0,
             detected: true,
-            screenPosition: center,
+            screenPosition: screenCenter,
             distanceMeters: max(0.06, min(2.0, depth)),
-            heightNormalized: max(0, min(1, 1.0 - center.y)),
+            heightNormalized: max(0, min(1, 1.0 - screenCenter.y)),
             velocity: 0,
             acceleration: 0,
-            pinchOpenness: pinchOpenness
+            pinchOpenness: pinchOpenness,
+            fingerCount: fingerCount,
+            handSize: handSize
         )
     }
 
@@ -445,7 +487,9 @@ final class HandThereminTracker {
             heightNormalized: max(0, min(1, 1.0 - smoothedPos.y)),
             velocity: smoothVel,
             acceleration: smoothAccel,
-            pinchOpenness: previous.pinchOpenness * 0.5 + raw.pinchOpenness * 0.5
+            pinchOpenness: previous.pinchOpenness * 0.5 + raw.pinchOpenness * 0.5,
+            fingerCount: raw.fingerCount,
+            handSize: previous.handSize * 0.65 + raw.handSize * 0.35
         )
         previous = updated
         return updated

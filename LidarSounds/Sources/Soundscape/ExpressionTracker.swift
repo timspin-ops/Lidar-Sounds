@@ -11,9 +11,44 @@ final class ExpressionTracker: @unchecked Sendable {
     private let lock = NSLock()
 
     private var state = ExpressionState()
+    private var calibration = FaceCalibrationConfig()
+    private var latestRawMouth: Float = 0
+    private var latestRawSmile: Float = 0
+    private var latestRawBrow: Float = 0
+    private var latestRawTilt: Float = 0
     private var isProcessingRear = false
     private var previousWristCenter: SIMD2<Float>?
     private var previousTimestamp: TimeInterval = 0
+
+    func setCalibration(_ cal: FaceCalibrationConfig) {
+        lock.lock()
+        calibration = cal
+        lock.unlock()
+    }
+
+    func captureNeutral() -> FaceCalibrationConfig {
+        lock.lock()
+        calibration.neutralMouth = min(0.45, latestRawMouth)
+        calibration.neutralSmile = min(0.45, latestRawSmile)
+        calibration.neutralBrow = min(0.45, latestRawBrow)
+        calibration.neutralTilt = latestRawTilt
+        if calibration.maxMouth < calibration.neutralMouth + 0.15 {
+            calibration.maxMouth = min(1.0, calibration.neutralMouth + 0.35)
+        }
+        let updated = calibration
+        lock.unlock()
+        return updated
+    }
+
+    func captureWideMax() -> FaceCalibrationConfig {
+        lock.lock()
+        calibration.maxMouth = max(calibration.neutralMouth + 0.15, latestRawMouth)
+        calibration.maxSmile = max(calibration.neutralSmile + 0.15, max(calibration.maxSmile, latestRawSmile))
+        calibration.maxBrow = max(calibration.neutralBrow + 0.15, max(calibration.maxBrow, latestRawBrow))
+        let updated = calibration
+        lock.unlock()
+        return updated
+    }
 
     func reset() {
         lock.lock()
@@ -41,10 +76,10 @@ final class ExpressionTracker: @unchecked Sendable {
         let jawOpen = shapes[.jawOpen]?.floatValue ?? 0
         let browUp = shapes[.browInnerUp]?.floatValue ?? 0
 
-        let rawSmile = min(1.0, 0.5 * (smileL + smileR) * 1.35)
+        let rawSmileBase = 0.5 * (smileL + smileR)
         let rawFrown = min(1.0, max(0.5 * (frownL + frownR) * 1.45, 0.5 * (browDownL + browDownR) * 0.95))
-        let rawMouth = min(1.0, jawOpen * 1.35)
-        let rawBrow = min(1.0, browUp * 1.35)
+        let rawMouthBase = jawOpen
+        let rawBrowBase = browUp
 
         let facePos = SIMD3<Float>(
             faceAnchor.transform.columns.3.x,
@@ -57,11 +92,27 @@ final class ExpressionTracker: @unchecked Sendable {
             cameraTransform.columns.3.z
         )
         let dist = max(0.18, min(2.0, simd_length(facePos - camPos)))
-        // Head roll tilt (-1 left ... +1 right)
-        let rollTilt = max(-1.0, min(1.0, faceAnchor.transform.columns.0.y * 2.2))
+        let rawTilt = max(-1.0, min(1.0, faceAnchor.transform.columns.0.y * 2.2))
 
         lock.lock()
         defer { lock.unlock() }
+
+        latestRawMouth = rawMouthBase
+        latestRawSmile = rawSmileBase
+        latestRawBrow = rawBrowBase
+        latestRawTilt = rawTilt
+
+        let cal = calibration
+        func scaleCal(_ raw: Float, neutral: Float, peak: Float) -> Float {
+            let span = max(0.12, peak - neutral)
+            let norm = max(0.0, min(1.0, ((raw - neutral) / span) * cal.sensitivity))
+            return powf(norm, 0.72)
+        }
+
+        let rawSmile = scaleCal(rawSmileBase, neutral: cal.neutralSmile, peak: cal.maxSmile)
+        let rawMouth = scaleCal(rawMouthBase, neutral: cal.neutralMouth, peak: cal.maxMouth)
+        let rawBrow = scaleCal(rawBrowBase, neutral: cal.neutralBrow, peak: cal.maxBrow)
+        let rollTilt = max(-1.0, min(1.0, (rawTilt - cal.neutralTilt) * min(1.6, max(0.8, cal.sensitivity * 0.65))))
 
         let a: Float = 0.28
         let s = state.detected ? (state.smileAmount * (1 - a) + rawSmile * a) : rawSmile

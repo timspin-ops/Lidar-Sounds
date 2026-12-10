@@ -709,6 +709,44 @@ struct HandChannelConfig: Identifiable, Equatable, Sendable {
     ]
 }
 
+enum GestureEffectTarget: String, CaseIterable, Identifiable, Sendable {
+    case off = "Off"
+    case pitch = "Pitch"
+    case filterCutoff = "Filter"
+    case volume = "Volume"
+    case resonance = "Resonance"
+    case echo = "Echo"
+    case reverb = "Reverb"
+    case vibrato = "Vibrato"
+
+    var id: String { rawValue }
+}
+
+struct GestureMappingConfig: Equatable, Sendable {
+    // Hand gesture mappings
+    var handDistanceTarget: GestureEffectTarget = .pitch
+    var handHeightTarget: GestureEffectTarget = .volume
+    var fingerCountTarget: GestureEffectTarget = .filterCutoff
+    var handSizeTarget: GestureEffectTarget = .resonance
+
+    // Face gesture mappings
+    var mouthOpenTarget: GestureEffectTarget = .filterCutoff
+    var smileTarget: GestureEffectTarget = .echo
+    var browRaiseTarget: GestureEffectTarget = .reverb
+    var headTiltTarget: GestureEffectTarget = .pitch
+}
+
+struct FaceCalibrationConfig: Equatable, Sendable {
+    var neutralMouth: Float = 0.04
+    var maxMouth: Float = 0.50
+    var neutralSmile: Float = 0.05
+    var maxSmile: Float = 0.55
+    var neutralBrow: Float = 0.05
+    var maxBrow: Float = 0.45
+    var neutralTilt: Float = 0.0
+    var sensitivity: Float = 1.8
+}
+
 struct TrackedHandState: Equatable, Sendable {
     var slotIndex: Int = 0
     var detected: Bool = false
@@ -718,6 +756,8 @@ struct TrackedHandState: Equatable, Sendable {
     var velocity: Float = 0
     var acceleration: Float = 0
     var pinchOpenness: Float = 0.5
+    var fingerCount: Int = 5
+    var handSize: Float = 0.5
 }
 
 struct HandTrackingSnapshot: Equatable, Sendable {
