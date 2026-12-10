@@ -113,6 +113,30 @@ struct AuralisGuideSheet: View {
                             ctx.draw(Text("iPAD / PC").font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundColor(.mint), at: CGPoint(x: r.midX, y: 45))
                         }
                     }
+
+                    guideCard(
+                        title: "7. Controller Only",
+                        subtitle: "Enable Controller Only in the connection setup to hide the built-in instrument controls and silence iPhone audio while keeping sensor tracking active. Use the LiDAR and Theremin buttons to switch modes. Live Mappings shows each source, destination, current value, and whether tracking is live or holding its last value."
+                    ) {
+                        HStack(spacing: 10) {
+                            Label("LiDAR", systemImage: "sensor.tag.radiowaves.forward.fill")
+                            Label("THEREMIN", systemImage: "hand.raised.fill")
+                        }
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.cyan)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .bottom) {
+                            GeometryReader { geometry in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.white.opacity(0.12))
+                                    Capsule().fill(Color.green).frame(width: geometry.size.width * 0.62)
+                                }
+                                .frame(height: 5)
+                                .frame(maxHeight: .infinity, alignment: .bottom)
+                                .padding(.horizontal, 28)
+                            }
+                        }
+                    }
                 }
                 .padding(16)
             }

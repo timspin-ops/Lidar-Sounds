@@ -36,6 +36,7 @@ struct SpatialSoundscapeView: View {
     @State private var showGuide = false
     @State private var showLaunchOverlay = true
     @State private var showConnectionWizard = false
+    @State private var showMappingMonitor = false
 
     var body: some View {
         ZStack {
@@ -44,7 +45,7 @@ struct SpatialSoundscapeView: View {
                 && engine.sensorSource == .frontTrueDepth
                 && !engine.isUpsideDownThereminActive
             let isExpressionHUD = engine.mode == .expression && engine.showCameraFeed
-            if engine.showCameraFeed && (engine.isLiDARSupported || frontActive) {
+            if !engine.controllerOnly && engine.showCameraFeed && (engine.isLiDARSupported || frontActive) {
                 SoundscapeARBackground(session: engine.arSession)
                     .ignoresSafeArea()
                     .opacity(isExpressionHUD ? 0.74 : 0.45)
@@ -62,38 +63,44 @@ struct SpatialSoundscapeView: View {
             )
             .ignoresSafeArea()
 
-            // Live 60fps living energy orb, Iron Man HUD, LiDAR heatmap & multi-touch pad
-            GeometryReader { geo in
-                ZStack {
-                    soundscapeFieldCanvas
-                    MultiTouchPerformanceOverlay { points in
-                        engine.updateTouches(points, canvasSize: geo.size)
+            if !engine.controllerOnly {
+                GeometryReader { geo in
+                    ZStack {
+                        soundscapeFieldCanvas
+                        MultiTouchPerformanceOverlay { points in
+                            engine.updateTouches(points, canvasSize: geo.size)
+                        }
                     }
                 }
+                .ignoresSafeArea()
             }
-            .ignoresSafeArea()
 
-            VStack(spacing: 8) {
-                topBar
-                sensorContextBar
-                if showModeStrip || consoleExpanded {
-                    modeSelectorBar
-                        .transition(.move(edge: .top).combined(with: .opacity))
+            if engine.controllerOnly {
+                controllerOnlyInterface
+                    .transition(.opacity)
+            } else {
+                VStack(spacing: 8) {
+                    topBar
+                    sensorContextBar
+                    if showModeStrip || consoleExpanded {
+                        modeSelectorBar
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                    if engine.mode == .expression && consoleExpanded {
+                        expressionStatusStrip
+                            .transition(.opacity)
+                    }
+                    Spacer()
+                    if consoleExpanded {
+                        instrumentConsole
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    floatingGlassDock
                 }
-                if engine.mode == .expression && consoleExpanded {
-                    expressionStatusStrip
-                        .transition(.opacity)
-                }
-                Spacer()
-                if consoleExpanded {
-                    instrumentConsole
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                floatingGlassDock
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .padding(.bottom, 12)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 8)
-            .padding(.bottom, 12)
 
             if splashComplete && showLaunchOverlay {
                 AuralisLaunchOverlay(
@@ -131,6 +138,12 @@ struct SpatialSoundscapeView: View {
                 activeTab = .layers
             }
         }
+        .onChange(of: engine.controllerOnly) { _, enabled in
+            if enabled {
+                consoleExpanded = false
+                showModeStrip = false
+            }
+        }
         .sheet(item: $btSheetMode) { role in
             NavigationStack {
                 BluetoothMIDIPickerSheet(role: role)
@@ -149,9 +162,147 @@ struct SpatialSoundscapeView: View {
         .sheet(isPresented: $showGuide) {
             AuralisGuideSheet()
         }
+        .sheet(isPresented: $showMappingMonitor) {
+            MappingMonitorSheet(engine: engine, output: engine.externalOutput)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .sheet(isPresented: $showConnectionWizard) {
             AuralisConnectionWizard(engine: engine, output: engine.externalOutput)
         }
+    }
+
+    private var controllerOnlyInterface: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 14) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("CONTROLLER ONLY")
+                            .font(.system(size: 14, weight: .black, design: .monospaced))
+                            .tracking(1)
+                        Text(outputStatus)
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(engine.externalOutput.midiEnabled ? .mint : .orange)
+                    }
+                    Spacer()
+                    Button {
+                        showConnectionWizard = true
+                    } label: {
+                        Label("Setup", systemImage: "slider.horizontal.3")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.10), in: Capsule())
+                    }
+                }
+
+                sensorContextBar
+
+                HStack(spacing: 10) {
+                    controllerModeButton(
+                        title: "LiDAR",
+                        subtitle: "Room motion",
+                        icon: "sensor.tag.radiowaves.forward.fill",
+                        active: engine.mode == .motionSonification
+                    ) {
+                        engine.sensorSource = .rearLiDAR
+                        engine.mode = .motionSonification
+                    }
+                    controllerModeButton(
+                        title: "THEREMIN",
+                        subtitle: "Hand pitch",
+                        icon: "hand.raised.fill",
+                        active: engine.mode == .theremin
+                    ) {
+                        engine.mode = .theremin
+                    }
+                }
+
+                VStack(spacing: 7) {
+                    Text(engine.activeNoteLabel)
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .foregroundStyle(.cyan)
+                        .contentTransition(.numericText())
+                        .frame(maxWidth: .infinity)
+                    Text(engine.mode == .theremin
+                         ? "DISTANCE → PITCH · HEIGHT → VOLUME"
+                         : "ROOM MOTION → MIDI NOTES & CONTROLS")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.vertical, 18)
+                .frame(maxWidth: .infinity)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+
+                Button {
+                    showMappingMonitor = true
+                } label: {
+                    Label("Live Mappings & Sensor Values", systemImage: "waveform.path.ecg")
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(Color.green.opacity(0.20), in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.green.opacity(0.55), lineWidth: 1))
+                }
+
+                HStack(spacing: 14) {
+                    Button {
+                        showConnectionWizard = true
+                    } label: {
+                        Label("Connections", systemImage: "dot.radiowaves.left.and.right")
+                    }
+                    Button {
+                        engine.controllerOnly = false
+                    } label: {
+                        Label("Built-in Instrument", systemImage: "waveform")
+                    }
+                }
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.78))
+                .padding(.vertical, 6)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+            .padding(.bottom, 20)
+        }
+    }
+
+    private var outputStatus: String {
+        if engine.externalOutput.midiEnabled {
+            return engine.externalOutput.midiDestinationCount > 0
+                ? "MIDI READY · \(engine.externalOutput.midiDestinationCount) OUTPUT(S)"
+                : "MIDI ON · NO OUTPUT FOUND"
+        }
+        if engine.externalOutput.oscEnabled {
+            return "OSC ON · \(engine.externalOutput.oscStatus)"
+        }
+        return "AUDIO OFF · CONNECT A MIDI OR OSC OUTPUT"
+    }
+
+    private func controllerModeButton(
+        title: String,
+        subtitle: String,
+        icon: String,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 19, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .black, design: .monospaced))
+                Text(subtitle)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(active ? .black.opacity(0.72) : .white.opacity(0.65))
+            }
+            .foregroundStyle(active ? .black : .white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(active ? Color.cyan : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Futuristic Canvas Visualizer
@@ -932,6 +1083,13 @@ struct SpatialSoundscapeView: View {
     }
 
     private var modeHintText: String {
+        if engine.controllerOnly {
+            switch engine.mode {
+            case .motionSonification: return "MOVE IN THE ROOM TO SEND MIDI"
+            case .theremin: return "DISTANCE = PITCH · HEIGHT = VOLUME"
+            default: break
+            }
+        }
         switch engine.mode {
         case .motionSonification: return "Move or touch orb · Smile/Mouth sweeps"
         case .multiLayer: return "Wave in zones or touch orb"
@@ -983,21 +1141,23 @@ struct SpatialSoundscapeView: View {
 
             Spacer(minLength: 4)
 
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                    activeTab = .studio
-                    consoleExpanded = true
+            if !engine.controllerOnly {
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        activeTab = .studio
+                        consoleExpanded = true
+                    }
+                } label: {
+                    Text("MAP")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(.cyan)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Color.cyan.opacity(0.35), lineWidth: 0.7))
                 }
-            } label: {
-                Text("MAP")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(.cyan)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.cyan.opacity(0.35), lineWidth: 0.7))
             }
         }
     }
@@ -1976,6 +2136,221 @@ private struct AuralisProCard: View {
         .task {
             await store.loadProducts()
         }
+    }
+}
+
+private struct MappingMonitorSheet: View {
+    @ObservedObject var engine: SpatialSoundscapeEngine
+    @ObservedObject var output: ExternalOutputBridge
+
+    private struct Row: Identifiable {
+        let id: String
+        let source: String
+        let soundTarget: String
+        let midiTarget: String
+        let value: Double
+        let readout: String
+        let state: String
+        let isAvailable: Bool
+        let isHolding: Bool
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(output.midiEnabled && output.midiDestinationCount > 0 ? Color.green : Color.orange)
+                            .frame(width: 8, height: 8)
+                        Text(output.midiEnabled
+                             ? (output.midiDestinationCount > 0 ? "MIDI OUTPUT READY" : "MIDI ENABLED · NO DESTINATION")
+                             : "MIDI OUTPUT OFF")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.75))
+                        Spacer()
+                        Text(engine.mode.shortLabel)
+                            .font(.system(size: 10, weight: .black, design: .monospaced))
+                            .foregroundStyle(.cyan)
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+
+                    Text("SOURCE → SOUND / MIDI DESTINATION")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.55))
+
+                    ForEach(rows) { row in
+                        mappingRow(row)
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color(red: 0.025, green: 0.025, blue: 0.055))
+            .navigationTitle("Live Mappings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    @Environment(\.dismiss) private var dismiss
+
+    private var rows: [Row] {
+        let hand = engine.handSnapshot.primaryHand
+        let held = engine.handSnapshot.hands.contains(where: \.isOutOfRange)
+        let handAvailable = engine.handSnapshot.handCount > 0 || held
+        let face = engine.expressionState
+        let motionAvailable = engine.isLiDARSupported && engine.sensorSource == .rearLiDAR
+
+        return [
+            Row(
+                id: "distance", source: "Hand distance",
+                soundTarget: engine.gestureMapping.handDistanceTarget.rawValue,
+                midiTarget: "Pitch bend",
+                value: normalized(1 - hand.distanceMeters / max(0.2, engine.thereminRangeMeters)),
+                readout: String(format: "%.2f m", hand.distanceMeters),
+                state: held ? "HOLDING LAST" : (handAvailable ? "LIVE" : "WAITING FOR HAND"),
+                isAvailable: handAvailable, isHolding: held
+            ),
+            Row(
+                id: "height", source: "Hand height",
+                soundTarget: engine.gestureMapping.handHeightTarget.rawValue,
+                midiTarget: output.mapping.handHeightCC.label,
+                value: normalized(hand.heightNormalized),
+                readout: "\(Int(normalized(hand.heightNormalized) * 100))%",
+                state: held ? "HOLDING LAST" : (handAvailable ? "LIVE" : "WAITING FOR HAND"),
+                isAvailable: handAvailable, isHolding: held
+            ),
+            Row(
+                id: "fingers", source: "Fingers raised",
+                soundTarget: engine.gestureMapping.fingerCountTarget.rawValue,
+                midiTarget: output.mapping.fingersCC.label,
+                value: normalized(Float(hand.fingerCount) / 5),
+                readout: "\(hand.fingerCount) / 5",
+                state: held ? "HOLDING LAST" : (handAvailable ? "LIVE" : "WAITING FOR HAND"),
+                isAvailable: handAvailable, isHolding: held
+            ),
+            Row(
+                id: "size", source: "Hand size",
+                soundTarget: engine.gestureMapping.handSizeTarget.rawValue,
+                midiTarget: output.mapping.handSizeCC.label,
+                value: normalized(hand.handSize),
+                readout: "\(Int(normalized(hand.handSize) * 100))%",
+                state: held ? "HOLDING LAST" : (handAvailable ? "LIVE" : "WAITING FOR HAND"),
+                isAvailable: handAvailable, isHolding: held
+            ),
+            Row(
+                id: "spread", source: "Hands apart",
+                soundTarget: engine.gestureMapping.twoHandSpreadTarget.rawValue,
+                midiTarget: output.mapping.twoHandSpreadCC.label,
+                value: normalized(engine.handSnapshot.twoHandSpread),
+                readout: "\(Int(normalized(engine.handSnapshot.twoHandSpread) * 100))%",
+                state: engine.handSnapshot.handCount > 1 ? "LIVE" : "NEED TWO HANDS",
+                isAvailable: engine.handSnapshot.handCount > 1, isHolding: false
+            ),
+            Row(
+                id: "mouth", source: "Mouth open",
+                soundTarget: engine.gestureMapping.mouthOpenTarget.rawValue,
+                midiTarget: output.mapping.mouthOpenCC.label,
+                value: normalized(face.mouthOpenAmount),
+                readout: "\(Int(normalized(face.mouthOpenAmount) * 100))%",
+                state: face.detected ? "LIVE" : "WAITING FOR FACE",
+                isAvailable: face.detected, isHolding: false
+            ),
+            Row(
+                id: "smile", source: "Smile",
+                soundTarget: engine.gestureMapping.smileTarget.rawValue,
+                midiTarget: output.mapping.smileCC.label,
+                value: normalized(face.smileAmount),
+                readout: "\(Int(normalized(face.smileAmount) * 100))%",
+                state: face.detected ? "LIVE" : "WAITING FOR FACE",
+                isAvailable: face.detected, isHolding: false
+            ),
+            Row(
+                id: "brow", source: "Brow raise",
+                soundTarget: engine.gestureMapping.browRaiseTarget.rawValue,
+                midiTarget: output.mapping.browCC.label,
+                value: normalized(face.browRaiseAmount),
+                readout: "\(Int(normalized(face.browRaiseAmount) * 100))%",
+                state: face.detected ? "LIVE" : "WAITING FOR FACE",
+                isAvailable: face.detected, isHolding: false
+            ),
+            Row(
+                id: "tilt", source: "Head tilt",
+                soundTarget: engine.gestureMapping.headTiltTarget.rawValue,
+                midiTarget: "Not mapped",
+                value: normalized(0.5 + 0.5 * face.headTilt),
+                readout: "\(Int(normalized(0.5 + 0.5 * face.headTilt) * 100))%",
+                state: face.detected ? "LIVE" : "WAITING FOR FACE",
+                isAvailable: face.detected, isHolding: false
+            ),
+            Row(
+                id: "eyes", source: "Eyes open",
+                soundTarget: engine.gestureMapping.eyeOpennessTarget.rawValue,
+                midiTarget: output.mapping.eyeOpennessCC.label,
+                value: normalized(face.eyeOpenness),
+                readout: "\(Int(normalized(face.eyeOpenness) * 100))%",
+                state: face.eyesTracked ? "LIVE" : "EYE TRACKING UNAVAILABLE",
+                isAvailable: face.eyesTracked, isHolding: false
+            ),
+            Row(
+                id: "lidar", source: "LiDAR motion",
+                soundTarget: "Motion / notes",
+                midiTarget: output.mapping.lidarMotionCC.label,
+                value: normalized(engine.motionSnapshot.motionMagnitude),
+                readout: "\(Int(normalized(engine.motionSnapshot.motionMagnitude) * 100))%",
+                state: motionAvailable ? "LIVE" : "SELECT REAR LiDAR",
+                isAvailable: motionAvailable, isHolding: false
+            )
+        ]
+    }
+
+    private func mappingRow(_ row: Row) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(row.source)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                Spacer(minLength: 4)
+                Text(row.readout)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(row.isAvailable ? .green : .white.opacity(0.55))
+            }
+            HStack(spacing: 6) {
+                Text("SOUND: \(row.soundTarget)")
+                Text("·")
+                Text("MIDI: \(row.midiTarget)")
+            }
+            .font(.system(size: 8, weight: .medium, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.62))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.10))
+                    Capsule()
+                        .fill(row.isHolding ? Color.orange : Color.green)
+                        .frame(width: geometry.size.width * CGFloat(row.isAvailable ? row.value : 0))
+                }
+            }
+            .frame(height: 5)
+
+            Text(row.state)
+                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .foregroundStyle(row.isHolding ? .orange : (row.isAvailable ? .green : .white.opacity(0.45)))
+        }
+        .padding(11)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func normalized(_ value: Float) -> Double {
+        Double(min(1, max(0, value)))
     }
 }
 

@@ -437,7 +437,7 @@ struct AuralisConnectionWizard: View {
                 ]
             )
 
-            Toggle("Controller Only (Mute iPhone Synth)", isOn: $engine.isMuted)
+            Toggle("Controller Only (Mute iPhone Synth)", isOn: $engine.controllerOnly)
                 .font(.system(size: 12, weight: .bold))
                 .tint(.orange)
                 .padding(12)

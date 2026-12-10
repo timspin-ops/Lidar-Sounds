@@ -1039,6 +1039,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
 
     // Session & UX Toggles
     @Published var isMuted: Bool = false { didSet { syncConfigSnapshot() } }
+    @Published var controllerOnly: Bool = false { didSet { syncConfigSnapshot() } }
     @Published var isAudioRunning: Bool = false
     @Published var showCameraFeed: Bool = true
     @Published var autoFlipThereminEnabled: Bool = true
@@ -1352,7 +1353,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             gestureMapping: gestureMapping,
             useFrontTrueDepthGlobal: sensorSource == .frontTrueDepth,
             isUpsideDown: isUpsideDownThereminActive,
-            isMuted: isMuted
+            isMuted: isMuted || controllerOnly
         )
         bridge.lock.lock()
         let audActive = CFAbsoluteTimeGetCurrent() < bridge.auditionUntilWallTime
