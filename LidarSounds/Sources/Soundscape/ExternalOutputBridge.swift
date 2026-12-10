@@ -4,6 +4,46 @@ import Foundation
 import Network
 import SwiftUI
 
+enum MIDICCTarget: Int, CaseIterable, Identifiable, Sendable {
+    case off = -1
+    case modWheel = 1
+    case volume = 7
+    case pan = 10
+    case expression = 11
+    case resonance = 71
+    case cutoff = 74
+    case reverb = 91
+    case chorus = 93
+    case echo = 94
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "Off"
+        case .modWheel: return "CC 1 · Mod Wheel"
+        case .volume: return "CC 7 · Volume"
+        case .pan: return "CC 10 · Pan"
+        case .expression: return "CC 11 · Expression"
+        case .resonance: return "CC 71 · Resonance"
+        case .cutoff: return "CC 74 · Filter Cutoff"
+        case .reverb: return "CC 91 · Reverb"
+        case .chorus: return "CC 93 · Chorus"
+        case .echo: return "CC 94 · Echo/Delay"
+        }
+    }
+}
+
+struct ExternalMIDIMapping: Equatable, Sendable {
+    var handHeightCC: MIDICCTarget = .expression
+    var fingersCC: MIDICCTarget = .cutoff
+    var handSizeCC: MIDICCTarget = .resonance
+    var mouthOpenCC: MIDICCTarget = .cutoff
+    var smileCC: MIDICCTarget = .reverb
+    var browCC: MIDICCTarget = .echo
+    var lidarMotionCC: MIDICCTarget = .modWheel
+}
+
 /// Streams real-time performance telemetry from Auralis to CoreMIDI / Bluetooth MIDI (with MPE)
 /// and Wi-Fi OSC over UDP (`Network.framework`).
 @MainActor
@@ -42,14 +82,14 @@ final class ExternalOutputBridge: ObservableObject {
     @Published var oscPort: String = "9000"
     @Published var midiDestinationCount: Int = 0
     @Published var oscStatus: String = "Idle"
+    @Published var mapping = ExternalMIDIMapping()
 
     // CoreMIDI handles
     private var midiClient: MIDIClientRef = 0
     private var outputPort: MIDIPortRef = 0
     private var activeNote: UInt8?
     private var activeChannel: UInt8 = 0
-    private var lastCC74: UInt8 = 255
-    private var lastCC1: UInt8 = 255
+    private var lastCCValues: [UInt8: UInt8] = [:]
     private var lastPressure: UInt8 = 255
     private var lastBend: Int = 8192
 
@@ -179,6 +219,39 @@ final class ExternalOutputBridge: ObservableObject {
         return data
     }
 
+    func sendTestNote() {
+        if !midiEnabled { midiEnabled = true }
+        ensureMIDISetup()
+        refreshDestinations()
+        let ch: UInt8 = mpeEnabled ? 1 : 0
+        sendMIDI([0x90 | ch, 60, 100])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.sendMIDI([0x80 | ch, 60, 0])
+        }
+        if oscEnabled {
+            sendOSC(address: "/auralis/note", floats: [60, 261.63, 0.9])
+        }
+    }
+
+    func sendLearnPulse(cc: MIDICCTarget) {
+        guard cc != .off else { return }
+        if !midiEnabled { midiEnabled = true }
+        ensureMIDISetup()
+        let ch: UInt8 = mpeEnabled ? 1 : 0
+        sendMIDI([0xB0 | ch, UInt8(cc.rawValue), 96])
+    }
+
+    private func sendMappedCC(_ target: MIDICCTarget, normValue: Float, channel: UInt8) {
+        guard target != .off else { return }
+        let ccNum = UInt8(target.rawValue)
+        let val = UInt8(max(0, min(127, Int(max(0, min(1, normValue)) * 127.0))))
+        let prev = Int(lastCCValues[ccNum] ?? 255)
+        if abs(Int(val) - prev) >= 2 {
+            lastCCValues[ccNum] = val
+            sendMIDI([0xB0 | channel, ccNum, val])
+        }
+    }
+
     // MARK: - 30 Hz Frame Dispatch
 
     func pushFrame(
@@ -187,7 +260,9 @@ final class ExternalOutputBridge: ObservableObject {
         pan: Float,
         cutoffNorm: Float,
         timbre: Float,
-        expr: ExpressionState
+        expr: ExpressionState,
+        hand: TrackedHandState? = nil,
+        lidarMotion: Float = 0
     ) {
         let clampedEnergy = max(0, min(1, energy))
         let midiFloat: Float = frequencyHz > 16
@@ -218,13 +293,6 @@ final class ExternalOutputBridge: ObservableObject {
                     sendMIDI([0xE0 | ch, UInt8(bend14 & 0x7F), UInt8((bend14 >> 7) & 0x7F)])
                 }
 
-                // CC74 Slide/Brightness (Filter cutoff + mouth openness)
-                let slideVal = UInt8(max(0, min(127, Int((cutoffNorm * 0.7 + expr.mouthOpenAmount * 0.3) * 127))))
-                if abs(Int(slideVal) - Int(lastCC74)) >= 2 {
-                    lastCC74 = slideVal
-                    sendMIDI([0xB0 | ch, 74, slideVal])
-                }
-
                 // Channel Pressure (Aftertouch from energy)
                 let pressVal = UInt8(max(0, min(127, Int(clampedEnergy * 127))))
                 if abs(Int(pressVal) - Int(lastPressure)) >= 2 {
@@ -232,12 +300,18 @@ final class ExternalOutputBridge: ObservableObject {
                     sendMIDI([0xD0 | ch, pressVal])
                 }
 
-                // CC1 Mod Wheel (Timbre)
-                let modVal = UInt8(max(0, min(127, Int(timbre * 127))))
-                if abs(Int(modVal) - Int(lastCC1)) >= 2 {
-                    lastCC1 = modVal
-                    sendMIDI([0xB0 | ch, 1, modVal])
+                // Custom mapped MIDI CCs from Hand, Face & LiDAR
+                if let hand, hand.detected {
+                    sendMappedCC(mapping.handHeightCC, normValue: hand.heightNormalized, channel: ch)
+                    sendMappedCC(mapping.fingersCC, normValue: Float(hand.fingerCount) / 5.0, channel: ch)
+                    sendMappedCC(mapping.handSizeCC, normValue: hand.handSize, channel: ch)
                 }
+                if expr.detected {
+                    sendMappedCC(mapping.mouthOpenCC, normValue: expr.mouthOpenAmount, channel: ch)
+                    sendMappedCC(mapping.smileCC, normValue: expr.smileAmount, channel: ch)
+                    sendMappedCC(mapping.browCC, normValue: expr.browRaiseAmount, channel: ch)
+                }
+                sendMappedCC(mapping.lidarMotionCC, normValue: max(lidarMotion, timbre * 0.5), channel: ch)
             } else if let prev = activeNote {
                 sendMIDI([0x80 | activeChannel, prev, 0])
                 activeNote = nil
@@ -246,8 +320,11 @@ final class ExternalOutputBridge: ObservableObject {
 
         if oscEnabled {
             sendOSC(address: "/auralis/note", floats: [midiFloat, frequencyHz, clampedEnergy])
-            sendOSC(address: "/auralis/motion", floats: [clampedEnergy, pan, cutoffNorm])
+            sendOSC(address: "/auralis/motion", floats: [max(clampedEnergy, lidarMotion), pan, cutoffNorm])
             sendOSC(address: "/auralis/expr", floats: [expr.smileAmount, expr.mouthOpenAmount, expr.headTilt])
+            if let hand, hand.detected {
+                sendOSC(address: "/auralis/hand", floats: [Float(hand.fingerCount) / 5.0, hand.handSize, hand.heightNormalized])
+            }
         }
     }
 }

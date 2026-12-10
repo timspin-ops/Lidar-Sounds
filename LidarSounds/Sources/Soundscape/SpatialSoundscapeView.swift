@@ -6,6 +6,7 @@ struct SpatialSoundscapeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var engine = SpatialSoundscapeEngine()
     var onClose: (() -> Void)? = nil
+    var splashComplete: Bool = true
 
     private enum ConsoleTab: String, CaseIterable, Identifiable {
         case synth = "SYNTH"
@@ -22,6 +23,8 @@ struct SpatialSoundscapeView: View {
     @State private var activeTab: ConsoleTab = .synth
     @State private var btSheetMode: BluetoothMIDIPickerSheet.Role? = nil
     @State private var showGuide = false
+    @State private var showLaunchOverlay = true
+    @State private var showConnectionWizard = false
 
     var body: some View {
         ZStack {
@@ -83,6 +86,24 @@ struct SpatialSoundscapeView: View {
             .padding(.horizontal, 14)
             .padding(.top, 8)
             .padding(.bottom, 12)
+
+            if splashComplete && showLaunchOverlay {
+                AuralisLaunchOverlay(
+                    onPlayInternal: {
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            showLaunchOverlay = false
+                        }
+                    },
+                    onConnectExternal: {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            showLaunchOverlay = false
+                        }
+                        showConnectionWizard = true
+                    }
+                )
+                .transition(.opacity)
+                .zIndex(5)
+            }
         }
         .preferredColorScheme(.dark)
         .onAppear { engine.start() }
@@ -119,6 +140,9 @@ struct SpatialSoundscapeView: View {
         }
         .sheet(isPresented: $showGuide) {
             AuralisGuideSheet()
+        }
+        .sheet(isPresented: $showConnectionWizard) {
+            AuralisConnectionWizard(engine: engine)
         }
     }
 
@@ -1096,9 +1120,11 @@ struct SpatialSoundscapeView: View {
                     case .effects:
                         effectsRackSection
                     case .link:
-                        LinkConsoleSection(output: engine.externalOutput) { role in
-                            btSheetMode = role
-                        }
+                        LinkConsoleSection(
+                            output: engine.externalOutput,
+                            onOpenBT: { btSheetMode = $0 },
+                            onOpenWizard: { showConnectionWizard = true }
+                        )
                     case .studio:
                         StudioConsoleSection(engine: engine) {
                             showGuide = true
@@ -1465,9 +1491,20 @@ struct SpatialSoundscapeView: View {
 private struct LinkConsoleSection: View {
     @ObservedObject var output: ExternalOutputBridge
     let onOpenBT: (BluetoothMIDIPickerSheet.Role) -> Void
+    let onOpenWizard: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Button(action: onOpenWizard) {
+                Label("Open Connection & Mapping Wizard", systemImage: "wand.and.stars")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Color.cyan)
+                    .foregroundStyle(.black)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+
             Text("BLUETOOTH MIDI · MPE · WI-FI OSC")
                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.55))

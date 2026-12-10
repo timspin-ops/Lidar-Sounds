@@ -5,7 +5,7 @@ struct SoundscapeRootView: View {
 
     var body: some View {
         ZStack {
-            SpatialSoundscapeView(onClose: nil)
+            SpatialSoundscapeView(onClose: nil, splashComplete: !showSplash)
 
             if showSplash {
                 SoundscapeSplashView {

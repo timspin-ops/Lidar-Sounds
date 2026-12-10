@@ -1588,7 +1588,9 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
                         pan: m.motionDirection.x,
                         cutoffNorm: m.motionSmoothness,
                         timbre: m.harmonicComplexity,
-                        expr: self.expressionState
+                        expr: self.expressionState,
+                        hand: self.handSnapshot.primaryHand,
+                        lidarMotion: m.motionMagnitude
                     )
                 }
             }
