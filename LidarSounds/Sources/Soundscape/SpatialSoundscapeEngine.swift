@@ -816,8 +816,9 @@ enum SoundscapeMappingBuilder {
                 arpChord = ChordVoicing(
                     name: chord.name,
                     rootSemitone: (chord.rootSemitone + gestureKeyShift) % 12,
+                    chordIntervals: chord.chordIntervals,
                     scale: chord.scale,
-                    intervals: chord.intervals
+                    mood: chord.mood
                 )
             }
             let arpStep = ArpeggiatorEngine.evaluate(
