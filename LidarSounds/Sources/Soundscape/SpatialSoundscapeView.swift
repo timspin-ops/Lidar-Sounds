@@ -21,6 +21,7 @@ struct SpatialSoundscapeView: View {
     @State private var terrainStyle: TerrainVisualStyle = .mountains
     @State private var activeTab: ConsoleTab = .synth
     @State private var btSheetMode: BluetoothMIDIPickerSheet.Role? = nil
+    @State private var showGuide = false
 
     var body: some View {
         ZStack {
@@ -58,8 +59,12 @@ struct SpatialSoundscapeView: View {
             }
             .ignoresSafeArea()
 
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 topBar
+                if engine.mode == .theremin || engine.mode == .dualHandTheremin {
+                    thereminSensorPill
+                        .transition(.opacity)
+                }
                 if showModeStrip || consoleExpanded {
                     modeSelectorBar
                         .transition(.move(edge: .top).combined(with: .opacity))
@@ -111,6 +116,9 @@ struct SpatialSoundscapeView: View {
                         }
                     }
             }
+        }
+        .sheet(isPresented: $showGuide) {
+            AuralisGuideSheet()
         }
     }
 
@@ -786,21 +794,28 @@ struct SpatialSoundscapeView: View {
                 }
             }
 
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(engine.isAudioRunning && !engine.isMuted ? Color.cyan : Color.orange)
-                    .frame(width: 6, height: 6)
-                Text("AURALIS")
-                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                    .tracking(1.4)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(.white)
+            Button {
+                showGuide = true
+            } label: {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(engine.isAudioRunning && !engine.isMuted ? Color.cyan : Color.orange)
+                        .frame(width: 6, height: 6)
+                    Text("AURALIS")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .tracking(1.4)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(.white)
+                    Image(systemName: "questionmark.circle")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.cyan)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
 
             HStack(spacing: 5) {
                 Text(engine.currentChordLabel)
@@ -876,6 +891,50 @@ struct SpatialSoundscapeView: View {
                     .frame(width: 32, height: 32)
                     .background(.ultraThinMaterial, in: Circle())
                     .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
+            }
+        }
+    }
+
+    private var thereminSensorPill: some View {
+        let isFront = engine.useFrontTrueDepthForHands && !engine.isUpsideDownThereminActive && engine.isTrueDepthSupported
+        let hand = engine.handSnapshot.primaryHand
+        return HStack(spacing: 8) {
+            Button {
+                engine.useFrontTrueDepthForHands.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: isFront ? "faceid" : "sensor.tag.radiowaves.forward.fill")
+                        .font(.system(size: 10, weight: .bold))
+                    Text(isFront ? "TRUEDEPTH" : "REAR LIDAR")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .foregroundStyle(.black)
+                .background(isFront ? Color.cyan : Color(red: 0.98, green: 0.74, blue: 0.20))
+                .clipShape(Capsule())
+            }
+
+            Text(hand.detected ? "\(hand.fingerCount)F · SIZE \(Int(hand.handSize * 100))%" : "SHOW HAND")
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.8))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+
+            Spacer()
+
+            Button {
+                showGuide = true
+            } label: {
+                Text("GUIDE")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.cyan)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.cyan.opacity(0.35), lineWidth: 0.7))
             }
         }
     }
@@ -1041,7 +1100,9 @@ struct SpatialSoundscapeView: View {
                             btSheetMode = role
                         }
                     case .studio:
-                        StudioConsoleSection(engine: engine)
+                        StudioConsoleSection(engine: engine) {
+                            showGuide = true
+                        }
                     }
                 }
                 .padding(.bottom, 4)
@@ -1509,10 +1570,21 @@ private struct LinkConsoleSection: View {
 
 private struct StudioConsoleSection: View {
     @ObservedObject var engine: SpatialSoundscapeEngine
+    let onOpenGuide: () -> Void
     @State private var newPresetName = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Button(action: onOpenGuide) {
+                Label("Open Illustrated Auralis Guide", systemImage: "book.pages.fill")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(Color.cyan.opacity(0.18))
+                    .foregroundStyle(.cyan)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+
             Text("PRESETS")
                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.55))

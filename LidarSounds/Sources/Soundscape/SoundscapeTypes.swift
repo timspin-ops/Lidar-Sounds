@@ -718,6 +718,9 @@ enum GestureEffectTarget: String, CaseIterable, Identifiable, Sendable {
     case echo = "Echo"
     case reverb = "Reverb"
     case vibrato = "Vibrato"
+    case arpSpeed = "Arp Speed"
+    case synthEngine = "Synth Sound"
+    case musicalKey = "Musical Key"
 
     var id: String { rawValue }
 }

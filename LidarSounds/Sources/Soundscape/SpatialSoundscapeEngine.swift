@@ -28,39 +28,55 @@ enum SoundscapeMappingBuilder {
         var arpeggiator = ArpeggiatorConfig()
         var swishEnabled: Bool = false
         var gestureMapping = GestureMappingConfig()
+        var isUpsideDown: Bool = false
         var auditionEngine: SynthEngineType? = nil
         var isMuted: Bool = false
+    }
+
+    private struct GestureModState {
+        var pitchBias: Float = 0
+        var cutoffHz: Float
+        var gain: Float
+        var resonance: Float
+        var vibrato: Float
+        var echoAmt: Float
+        var reverbAmt: Float
+        var arpSpeedNorm: Float? = nil
+        var engineOverride: SynthEngineType? = nil
+        var keyShiftSemitones: Int = 0
     }
 
     private static func applyGestureTarget(
         _ target: GestureEffectTarget,
         value: Float,
-        pitchBias: inout Float,
-        cutoffHz: inout Float,
-        gain: inout Float,
-        resonance: inout Float,
-        vibrato: inout Float,
-        echoAmt: inout Float,
-        reverbAmt: inout Float
+        mod: inout GestureModState
     ) {
         let v = max(0, min(1, value))
         switch target {
         case .off:
             break
         case .pitch:
-            pitchBias += (v - 0.5) * 1.0
+            mod.pitchBias += (v - 0.5) * 1.0
         case .filterCutoff:
-            cutoffHz = 180.0 + powf(v, 1.4) * 8200.0
+            mod.cutoffHz = 180.0 + powf(v, 1.4) * 8200.0
         case .volume:
-            gain = max(0.08, min(0.95, 0.10 + v * 0.85))
+            mod.gain = max(0.08, min(0.95, 0.10 + v * 0.85))
         case .resonance:
-            resonance = max(0.15, min(0.84, 0.16 + v * 0.68))
+            mod.resonance = max(0.15, min(0.84, 0.16 + v * 0.68))
         case .echo:
-            echoAmt = max(0.08, min(0.88, 0.08 + v * 0.80))
+            mod.echoAmt = max(0.08, min(0.88, 0.08 + v * 0.80))
         case .reverb:
-            reverbAmt = max(0.12, min(0.92, 0.12 + v * 0.80))
+            mod.reverbAmt = max(0.12, min(0.92, 0.12 + v * 0.80))
         case .vibrato:
-            vibrato = max(vibrato, v * 1.35)
+            mod.vibrato = max(mod.vibrato, v * 1.35)
+        case .arpSpeed:
+            mod.arpSpeedNorm = v
+        case .synthEngine:
+            let pool: [SynthEngineType] = [.analogSynth, .ambientPad, .physicalModeling, .granularSynth, .drone]
+            let idx = min(pool.count - 1, max(0, Int(v * Float(pool.count) * 0.999)))
+            mod.engineOverride = pool[idx]
+        case .musicalKey:
+            mod.keyShiftSemitones = Int(roundf(v * 11.0))
         }
     }
 
@@ -127,6 +143,9 @@ enum SoundscapeMappingBuilder {
 
         var headlineFreq: Float = 0
         var conductingLabel = ""
+        var gestureArpSpeedNorm: Float? = nil
+        var gestureKeyShift: Int = 0
+        var gestureEngineOverride: SynthEngineType? = nil
 
         switch config.mode {
         case .motionSonification:
@@ -310,43 +329,45 @@ enum SoundscapeMappingBuilder {
                 let sizeNorm = max(0, min(1, activeHand.handSize))
 
                 var pitchNorm = distNorm
-                var vol = max(0.08, min(0.92, heightNorm * 0.92))
-                var cutoff = 700.0 + heightNorm * 4600.0 + activeHand.pinchOpenness * 1800.0
-                var resonance: Float = 0.24
-                var vib = min(1.35, activeHand.velocity * 0.42)
-                var pitchBias: Float = 0
-                var echoAmt = packet.effects.echo.amount
-                var revAmt = packet.effects.reverb.amount
+                var mod = GestureModState(
+                    cutoffHz: 700.0 + heightNorm * 4600.0 + activeHand.pinchOpenness * 1800.0,
+                    gain: max(0.08, min(0.92, heightNorm * 0.92)),
+                    resonance: 0.24,
+                    vibrato: min(1.35, activeHand.velocity * 0.42),
+                    echoAmt: packet.effects.echo.amount,
+                    reverbAmt: packet.effects.reverb.amount
+                )
 
                 if config.gestureMapping.handDistanceTarget == .pitch {
                     pitchNorm = distNorm
                 } else {
-                    applyGestureTarget(config.gestureMapping.handDistanceTarget, value: distNorm, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
+                    applyGestureTarget(config.gestureMapping.handDistanceTarget, value: distNorm, mod: &mod)
                 }
-                if config.gestureMapping.handHeightTarget == .volume {
-                    vol = max(0.08, min(0.92, heightNorm * 0.92))
-                } else {
-                    applyGestureTarget(config.gestureMapping.handHeightTarget, value: heightNorm, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
+                if config.gestureMapping.handHeightTarget != .volume {
+                    applyGestureTarget(config.gestureMapping.handHeightTarget, value: heightNorm, mod: &mod)
                 }
-                applyGestureTarget(config.gestureMapping.fingerCountTarget, value: fingersNorm, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
-                applyGestureTarget(config.gestureMapping.handSizeTarget, value: sizeNorm, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
+                applyGestureTarget(config.gestureMapping.fingerCountTarget, value: fingersNorm, mod: &mod)
+                applyGestureTarget(config.gestureMapping.handSizeTarget, value: sizeNorm, mod: &mod)
 
                 if expression.detected {
-                    applyGestureTarget(config.gestureMapping.mouthOpenTarget, value: expression.mouthOpenAmount, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
-                    applyGestureTarget(config.gestureMapping.smileTarget, value: expression.smileAmount, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
-                    applyGestureTarget(config.gestureMapping.browRaiseTarget, value: expression.browRaiseAmount, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
-                    applyGestureTarget(config.gestureMapping.headTiltTarget, value: 0.5 + 0.5 * expression.headTilt, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
+                    applyGestureTarget(config.gestureMapping.mouthOpenTarget, value: expression.mouthOpenAmount, mod: &mod)
+                    applyGestureTarget(config.gestureMapping.smileTarget, value: expression.smileAmount, mod: &mod)
+                    applyGestureTarget(config.gestureMapping.browRaiseTarget, value: expression.browRaiseAmount, mod: &mod)
+                    applyGestureTarget(config.gestureMapping.headTiltTarget, value: 0.5 + 0.5 * expression.headTilt, mod: &mod)
                 }
 
-                packet.effects.echo.amount = echoAmt
-                packet.effects.reverb.amount = revAmt
+                packet.effects.echo.amount = mod.echoAmt
+                packet.effects.reverb.amount = mod.reverbAmt
+                gestureArpSpeedNorm = mod.arpSpeedNorm
+                gestureKeyShift = mod.keyShiftSemitones
+                gestureEngineOverride = mod.engineOverride
 
-                let finalPitchNorm = max(0, min(1, pitchNorm + pitchBias * 0.35))
+                let finalPitchNorm = max(0, min(1, pitchNorm + mod.pitchBias * 0.35))
                 let rawHz = MusicalPitchMapper.exponentialFrequency(normalized: finalPitchNorm, minHz: 130.81, octaves: 3.0)
                 let tunedHz = MusicalPitchMapper.mapFrequency(
                     rawHz,
                     scale: activeScale,
-                    rootSemitone: activeRoot,
+                    rootSemitone: (activeRoot + mod.keyShiftSemitones) % 12,
                     customPitchClasses: config.customPitchClasses,
                     quantizeAmount: config.pitchQuantizeAmount
                 )
@@ -356,20 +377,20 @@ enum SoundscapeMappingBuilder {
 
                 var v0 = VoiceControlTarget()
                 v0.active = true
-                v0.engine = config.selectedEngine
+                v0.engine = mod.engineOverride ?? config.selectedEngine
                 v0.frequencyHz = tunedHz
-                v0.gain = vol
-                v0.cutoffHz = cutoff
-                v0.resonance = resonance
+                v0.gain = mod.gain
+                v0.cutoffHz = mod.cutoffHz
+                v0.resonance = mod.resonance
                 v0.timbre = max(0.15, min(0.95, 0.25 + sizeNorm * 0.45 + fingersNorm * 0.30))
-                v0.vibratoDepth = vib
+                v0.vibratoDepth = mod.vibrato
                 v0.vibratoRateHz = 5.2
                 v0.pan = (activeHand.screenPosition.x - 0.5) * 1.4
                 v0.distanceMeters = activeHand.distanceMeters
                 v0.pitchGlideRate = 0.00075
                 v0.releaseRate = 0.00010
                 v0.impulseID = impulseID
-                v0.impulseStrength = vol
+                v0.impulseStrength = mod.gain
                 packet[0] = v0
 
                 // Soft warm evolving chord bed underneath the Theremin melody
@@ -377,7 +398,7 @@ enum SoundscapeMappingBuilder {
                 v1.active = true
                 v1.engine = .ambientPad
                 v1.frequencyHz = HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 0, octave: 3)
-                v1.gain = min(0.32, vol * 0.36)
+                v1.gain = min(0.32, mod.gain * 0.36)
                 v1.cutoffHz = 1600
                 v1.timbre = 0.38
                 v1.pitchGlideRate = 0.00025
@@ -484,7 +505,7 @@ enum SoundscapeMappingBuilder {
                     quantizeAmount: config.pitchQuantizeAmount
                 )
 
-                var vol = handB.map { max(0.06, min(0.95, $0.heightNormalized * 0.95)) }
+                let baseVol = handB.map { max(0.06, min(0.95, $0.heightNormalized * 0.95)) }
                     ?? max(0.08, min(0.88, handA.heightNormalized * 0.88))
 
                 let timbreB = handB.map { max(0.10, min(0.98, (maxD - max(minD, $0.distanceMeters)) / (maxD - minD))) }
@@ -494,36 +515,44 @@ enum SoundscapeMappingBuilder {
                     ?? min(1.0, handA.acceleration * 0.12)
                 packet.motionIntensity = max(packet.motionIntensity, fxDrive)
 
-                var cutoff = 550.0 + timbreB * 6400.0 + mouthFilterBoost
-                var resonance: Float = 0.25
-                var vib = min(1.35, handA.velocity * 0.45)
-                var pitchBias: Float = 0
-                var echoAmt = packet.effects.echo.amount
-                var revAmt = packet.effects.reverb.amount
+                var mod = GestureModState(
+                    cutoffHz: 550.0 + timbreB * 6400.0 + mouthFilterBoost,
+                    gain: baseVol,
+                    resonance: 0.25,
+                    vibrato: min(1.35, handA.velocity * 0.45),
+                    echoAmt: packet.effects.echo.amount,
+                    reverbAmt: packet.effects.reverb.amount
+                )
 
-                applyGestureTarget(config.gestureMapping.fingerCountTarget, value: Float(handA.fingerCount) / 5.0, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
-                applyGestureTarget(config.gestureMapping.handSizeTarget, value: handA.handSize, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
+                applyGestureTarget(config.gestureMapping.fingerCountTarget, value: Float(handA.fingerCount) / 5.0, mod: &mod)
+                applyGestureTarget(config.gestureMapping.handSizeTarget, value: handA.handSize, mod: &mod)
                 if expression.detected {
-                    applyGestureTarget(config.gestureMapping.mouthOpenTarget, value: expression.mouthOpenAmount, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
-                    applyGestureTarget(config.gestureMapping.smileTarget, value: expression.smileAmount, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
-                    applyGestureTarget(config.gestureMapping.browRaiseTarget, value: expression.browRaiseAmount, pitchBias: &pitchBias, cutoffHz: &cutoff, gain: &vol, resonance: &resonance, vibrato: &vib, echoAmt: &echoAmt, reverbAmt: &revAmt)
+                    applyGestureTarget(config.gestureMapping.mouthOpenTarget, value: expression.mouthOpenAmount, mod: &mod)
+                    applyGestureTarget(config.gestureMapping.smileTarget, value: expression.smileAmount, mod: &mod)
+                    applyGestureTarget(config.gestureMapping.browRaiseTarget, value: expression.browRaiseAmount, mod: &mod)
+                    applyGestureTarget(config.gestureMapping.headTiltTarget, value: 0.5 + 0.5 * expression.headTilt, mod: &mod)
                 }
-                packet.effects.echo.amount = echoAmt
-                packet.effects.reverb.amount = revAmt
+                packet.effects.echo.amount = mod.echoAmt
+                packet.effects.reverb.amount = mod.reverbAmt
+                gestureArpSpeedNorm = mod.arpSpeedNorm
+                gestureKeyShift = mod.keyShiftSemitones
+                gestureEngineOverride = mod.engineOverride
 
-                let finalDualHz = abs(pitchBias) > 0.05
-                    ? MusicalPitchMapper.mapFrequency(tunedHz * powf(2.0, pitchBias * 0.5), scale: activeScale, rootSemitone: activeRoot, customPitchClasses: config.customPitchClasses, quantizeAmount: config.pitchQuantizeAmount)
+                let dualRoot = (activeRoot + mod.keyShiftSemitones) % 12
+                let finalDualHz = (abs(mod.pitchBias) > 0.05 || mod.keyShiftSemitones != 0)
+                    ? MusicalPitchMapper.mapFrequency(tunedHz * powf(2.0, mod.pitchBias * 0.5), scale: activeScale, rootSemitone: dualRoot, customPitchClasses: config.customPitchClasses, quantizeAmount: config.pitchQuantizeAmount)
                     : tunedHz
 
+                let vol = mod.gain
                 var v0 = VoiceControlTarget()
                 v0.active = true
-                v0.engine = config.selectedEngine
+                v0.engine = mod.engineOverride ?? config.selectedEngine
                 v0.frequencyHz = finalDualHz
                 v0.gain = vol
-                v0.cutoffHz = cutoff
-                v0.resonance = resonance
+                v0.cutoffHz = mod.cutoffHz
+                v0.resonance = mod.resonance
                 v0.timbre = timbreB
-                v0.vibratoDepth = vib
+                v0.vibratoDepth = mod.vibrato
                 v0.vibratoRateHz = 5.4
                 v0.pan = (handA.screenPosition.x - 0.5) * 1.2
                 v0.distanceMeters = handA.distanceMeters
@@ -676,41 +705,46 @@ enum SoundscapeMappingBuilder {
 
             var v1 = VoiceControlTarget()
             v1.active = activeExpr.detected
-            v1.engine = config.selectedEngine
             let rearBoost: Float = activeExpr.source == .rearPerson ? (0.38 + reach * 0.28 + activeExpr.bodyEnergy * 0.22) : 0
-            var exprGain = min(0.85, max(rearBoost, (0.14 + mouth * 0.62 + armLiftNorm * 0.22) * presence))
             let horizFilter = activeExpr.source == .rearPerson ? (360.0 + horizNorm * 5800.0 + reach * 1200.0) : 0
-            var exprCutoff = max(horizFilter, 320.0 + powf(mouth, 1.3) * 7600.0 + armLiftNorm * 1600.0)
-            var exprRes = 0.26 + elbowSharpness * 0.35 + (activeExpr.source == .rearPerson ? (1.0 - abs(horiz)) * 0.22 : 0)
-            var exprVib = min(0.95, activeExpr.bodyEnergy * 0.45 + smile * 0.25 + elbowSharpness * 0.25)
-            var exprPitchBias: Float = 0
-            var exprEcho = packet.effects.echo.amount
-            var exprRev = packet.effects.reverb.amount
+            var mod = GestureModState(
+                cutoffHz: max(horizFilter, 320.0 + powf(mouth, 1.3) * 7600.0 + armLiftNorm * 1600.0),
+                gain: min(0.85, max(rearBoost, (0.14 + mouth * 0.62 + armLiftNorm * 0.22) * presence)),
+                resonance: 0.26 + elbowSharpness * 0.35 + (activeExpr.source == .rearPerson ? (1.0 - abs(horiz)) * 0.22 : 0),
+                vibrato: min(0.95, activeExpr.bodyEnergy * 0.45 + smile * 0.25 + elbowSharpness * 0.25),
+                echoAmt: packet.effects.echo.amount,
+                reverbAmt: packet.effects.reverb.amount
+            )
 
             if activeExpr.detected && activeExpr.source == .frontTrueDepth {
-                applyGestureTarget(config.gestureMapping.mouthOpenTarget, value: mouth, pitchBias: &exprPitchBias, cutoffHz: &exprCutoff, gain: &exprGain, resonance: &exprRes, vibrato: &exprVib, echoAmt: &exprEcho, reverbAmt: &exprRev)
-                applyGestureTarget(config.gestureMapping.smileTarget, value: smile, pitchBias: &exprPitchBias, cutoffHz: &exprCutoff, gain: &exprGain, resonance: &exprRes, vibrato: &exprVib, echoAmt: &exprEcho, reverbAmt: &exprRev)
-                applyGestureTarget(config.gestureMapping.browRaiseTarget, value: brow, pitchBias: &exprPitchBias, cutoffHz: &exprCutoff, gain: &exprGain, resonance: &exprRes, vibrato: &exprVib, echoAmt: &exprEcho, reverbAmt: &exprRev)
-                applyGestureTarget(config.gestureMapping.headTiltTarget, value: 0.5 + 0.5 * activeExpr.headTilt, pitchBias: &exprPitchBias, cutoffHz: &exprCutoff, gain: &exprGain, resonance: &exprRes, vibrato: &exprVib, echoAmt: &exprEcho, reverbAmt: &exprRev)
+                applyGestureTarget(config.gestureMapping.mouthOpenTarget, value: mouth, mod: &mod)
+                applyGestureTarget(config.gestureMapping.smileTarget, value: smile, mod: &mod)
+                applyGestureTarget(config.gestureMapping.browRaiseTarget, value: brow, mod: &mod)
+                applyGestureTarget(config.gestureMapping.headTiltTarget, value: 0.5 + 0.5 * activeExpr.headTilt, mod: &mod)
             }
             if hands.primaryHand.detected {
                 let h = hands.primaryHand
-                applyGestureTarget(config.gestureMapping.fingerCountTarget, value: Float(h.fingerCount) / 5.0, pitchBias: &exprPitchBias, cutoffHz: &exprCutoff, gain: &exprGain, resonance: &exprRes, vibrato: &exprVib, echoAmt: &exprEcho, reverbAmt: &exprRev)
-                applyGestureTarget(config.gestureMapping.handSizeTarget, value: h.handSize, pitchBias: &exprPitchBias, cutoffHz: &exprCutoff, gain: &exprGain, resonance: &exprRes, vibrato: &exprVib, echoAmt: &exprEcho, reverbAmt: &exprRev)
+                applyGestureTarget(config.gestureMapping.fingerCountTarget, value: Float(h.fingerCount) / 5.0, mod: &mod)
+                applyGestureTarget(config.gestureMapping.handSizeTarget, value: h.handSize, mod: &mod)
             }
-            packet.effects.echo.amount = exprEcho
-            packet.effects.reverb.amount = exprRev
+            packet.effects.echo.amount = mod.echoAmt
+            packet.effects.reverb.amount = mod.reverbAmt
+            gestureArpSpeedNorm = mod.arpSpeedNorm
+            gestureKeyShift = mod.keyShiftSemitones
+            gestureEngineOverride = mod.engineOverride
 
-            let finalChoirFreq = abs(exprPitchBias) > 0.05
-                ? MusicalPitchMapper.mapFrequency(choirFreq * powf(2.0, exprPitchBias * 0.75), scale: activeScale, rootSemitone: activeRoot, customPitchClasses: config.customPitchClasses, quantizeAmount: max(0.82, config.pitchQuantizeAmount))
+            let exprRoot = (activeRoot + mod.keyShiftSemitones) % 12
+            let finalChoirFreq = (abs(mod.pitchBias) > 0.05 || mod.keyShiftSemitones != 0)
+                ? MusicalPitchMapper.mapFrequency(choirFreq * powf(2.0, mod.pitchBias * 0.75), scale: activeScale, rootSemitone: exprRoot, customPitchClasses: config.customPitchClasses, quantizeAmount: max(0.82, config.pitchQuantizeAmount))
                 : choirFreq
 
+            v1.engine = mod.engineOverride ?? config.selectedEngine
             v1.frequencyHz = finalChoirFreq
-            v1.gain = exprGain
-            v1.cutoffHz = exprCutoff
-            v1.resonance = exprRes
+            v1.gain = mod.gain
+            v1.cutoffHz = mod.cutoffHz
+            v1.resonance = mod.resonance
             v1.timbre = max(0.12, min(0.95, mouth * 0.72 + smile * 0.18 + elbowSharpness * 0.22 + (activeExpr.source == .rearPerson ? reach * 0.45 : 0)))
-            v1.vibratoDepth = exprVib
+            v1.vibratoDepth = mod.vibrato
             v1.pan = activeExpr.source == .rearPerson ? horiz * 0.90 : stanceAsymPan
             v1.pitchGlideRate = activeExpr.source == .rearPerson ? 0.0015 : 0.0004
             v1.releaseRate = 0.00008
@@ -762,24 +796,41 @@ enum SoundscapeMappingBuilder {
             headlineFreq = activeExpr.detected ? choirFreq : padFreq
         }
 
-        // Voice 7: Resonant Frequency-Sweep Arpeggiator (active in any musical mode when enabled)
+        // Voice 7: Resonant Frequency-Sweep Arpeggiator (active when enabled or driven by Arp Speed gesture)
         let isRawMotionOnly = (config.mode == .motionSonification && config.sonificationStyle == .rawReality)
-        if config.arpeggiator.enabled && !isRawMotionOnly {
+        let gestureWantsArp = (gestureArpSpeedNorm ?? 0) > 0.12
+        if (config.arpeggiator.enabled || gestureWantsArp) && !isRawMotionOnly {
             let elbowSharp: Float = expression.poseAngles.valid
                 ? max(0, min(1, (165.0 - min(expression.poseAngles.leftElbowBendDeg, expression.poseAngles.rightElbowBendDeg)) / 110.0))
                 : 0
             let modAmount = max(motion.motionMagnitude, max(expression.mouthOpenAmount, expression.bodyEnergy))
+            var arpCfg = config.arpeggiator
+            if let arpNorm = gestureArpSpeedNorm {
+                arpCfg.bpm = 65.0 + arpNorm * 115.0
+            }
+            if let eng = gestureEngineOverride {
+                arpCfg.engine = eng
+            }
+            var arpChord = chord
+            if gestureKeyShift != 0 {
+                arpChord = ChordVoicing(
+                    name: chord.name,
+                    rootSemitone: (chord.rootSemitone + gestureKeyShift) % 12,
+                    scale: chord.scale,
+                    intervals: chord.intervals
+                )
+            }
             let arpStep = ArpeggiatorEngine.evaluate(
                 at: sessionElapsed,
-                config: config.arpeggiator,
-                chord: chord,
+                config: arpCfg,
+                chord: arpChord,
                 motionMod: modAmount,
                 elbowSharpness: elbowSharp
             )
 
             var arpVoice = VoiceControlTarget()
             arpVoice.active = true
-            arpVoice.engine = config.arpeggiator.engine
+            arpVoice.engine = arpCfg.engine
             arpVoice.frequencyHz = arpStep.frequencyHz
             arpVoice.gain = arpStep.gateGain
             arpVoice.cutoffHz = arpStep.cutoffHz
@@ -939,7 +990,14 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     @Published var isAudioRunning: Bool = false
     @Published var showCameraFeed: Bool = true
     @Published var autoFlipThereminEnabled: Bool = true
-    @Published var isUpsideDownThereminActive: Bool = false
+    @Published var isUpsideDownThereminActive: Bool = false {
+        didSet {
+            syncConfigSnapshot()
+            if oldValue != isUpsideDownThereminActive {
+                reconfigureARSessionForCurrentMode()
+            }
+        }
+    }
     @Published var statusBanner: String = "Sweep or wave in space — chords & layers evolve with you"
 
     // Live UI Telemetry (updated at 30 Hz from real-time pipeline)
@@ -1202,6 +1260,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             arpeggiator: arpeggiator,
             swishEnabled: swishEnabled,
             gestureMapping: gestureMapping,
+            isUpsideDown: isUpsideDownThereminActive,
             isMuted: isMuted
         )
         bridge.lock.lock()
@@ -1646,7 +1705,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         )
 
         let isFrontFace = ((cfg.mode == .expression && cfg.expressionCameraSource == .frontTrueDepth)
-            || ((cfg.mode == .dualHandTheremin || cfg.mode == .theremin) && cfg.useFrontTrueDepthForHands))
+            || ((cfg.mode == .dualHandTheremin || cfg.mode == .theremin) && cfg.useFrontTrueDepthForHands && !cfg.isUpsideDown))
             && bridge.isTrueDepthSupportedFlag
 
         if cfg.mode == .theremin || cfg.mode == .dualHandTheremin || (cfg.mode == .expression && isFrontFace) {
