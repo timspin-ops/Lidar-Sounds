@@ -13,7 +13,7 @@ struct AuralisGuideSheet: View {
                     ) {
                         Canvas { ctx, size in
                             let c = CGPoint(x: size.width * 0.5, y: size.height * 0.48)
-                            for r in [24.0, 38.0, 52.0] {
+                            for r: CGFloat in [24, 38, 52] {
                                 ctx.stroke(
                                     Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
                                     with: .color(.cyan.opacity(0.65)),
@@ -65,7 +65,7 @@ struct AuralisGuideSheet: View {
                             let labels = ["5F", "MOUTH", "SIZE", "TILT"]
                             let targets = ["FILTER", "ARP", "SOUND", "KEY"]
                             for i in 0..<4 {
-                                let x = size.width * (0.16 + 0.225 * Double(i))
+                                let x = size.width * CGFloat(0.16 + 0.225 * Double(i))
                                 ctx.fill(Path(roundedRect: CGRect(x: x - 22, y: 14, width: 44, height: 22), cornerRadius: 6), with: .color(cols[i].opacity(0.25)))
                                 ctx.draw(Text(labels[i]).font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundColor(cols[i]), at: CGPoint(x: x, y: 25))
                                 var p = Path()
@@ -88,7 +88,7 @@ struct AuralisGuideSheet: View {
                                 for step in 0...20 {
                                     let xf = Double(step) / 20.0
                                     let lift = sin(xf * .pi * 2.5 + Double(row)) * 10.0 * sin(xf * .pi)
-                                    let pt = CGPoint(x: 18 + xf * (size.width - 36), y: y0 - lift)
+                                    let pt = CGPoint(x: 18 + CGFloat(xf) * (size.width - 36), y: CGFloat(y0 - lift))
                                     if step == 0 { wave.move(to: pt) } else { wave.addLine(to: pt) }
                                 }
                                 ctx.stroke(wave, with: .color(row.isMultiple(of: 2) ? .cyan : .purple), lineWidth: 1.6)

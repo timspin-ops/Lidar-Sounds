@@ -111,11 +111,6 @@ struct AuralisConnectionWizard: View {
     @State private var connType: ConnectionType = .bluetooth
     @State private var btPickerRole: BluetoothMIDIPickerSheet.Role? = nil
 
-    init(engine: SpatialSoundscapeEngine) {
-        self.engine = engine
-        self._output = ObservedObject(wrappedValue: engine.externalOutput)
-    }
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {

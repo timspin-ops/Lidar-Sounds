@@ -15,6 +15,25 @@ struct SpatialSoundscapeView: View {
         case link = "LINK"
         case studio = "STUDIO"
         var id: String { rawValue }
+
+        var iconName: String {
+            switch self {
+            case .synth: return "waveform.path"
+            case .layers: return "square.3.layers.3d"
+            case .effects: return "sparkles"
+            case .link: return "dot.radiowaves.left.and.right"
+            case .studio: return "record.circle"
+            }
+        }
+    }
+
+    private var loopTintColor: Color {
+        switch engine.loopState {
+        case .idle: return .white.opacity(0.65)
+        case .recording: return .red
+        case .playing: return .cyan
+        case .overdubbing: return .orange
+        }
     }
 
     @State private var consoleExpanded = false
@@ -142,7 +161,7 @@ struct SpatialSoundscapeView: View {
             AuralisGuideSheet()
         }
         .sheet(isPresented: $showConnectionWizard) {
-            AuralisConnectionWizard(engine: engine)
+            AuralisConnectionWizard(engine: engine, output: engine.externalOutput)
         }
     }
 
@@ -868,18 +887,12 @@ struct SpatialSoundscapeView: View {
             Button {
                 engine.cycleLoop()
             } label: {
-                let loopColor: Color = switch engine.loopState {
-                case .idle: .white.opacity(0.65)
-                case .recording: .red
-                case .playing: .cyan
-                case .overdubbing: .orange
-                }
                 Image(systemName: engine.loopState == .recording ? "record.circle.fill" : "repeat")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(loopColor)
+                    .foregroundStyle(loopTintColor)
                     .frame(width: 32, height: 32)
                     .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().stroke(engine.loopState == .idle ? Color.white.opacity(0.22) : loopColor.opacity(0.7), lineWidth: 0.8))
+                    .overlay(Circle().stroke(engine.loopState == .idle ? Color.white.opacity(0.22) : loopTintColor.opacity(0.7), lineWidth: 0.8))
             }
 
             Button {
@@ -1003,16 +1016,9 @@ struct SpatialSoundscapeView: View {
 
             ForEach(ConsoleTab.allCases) { tab in
                 let isSelected = consoleExpanded && activeTab == tab
-                let icon: String = switch tab {
-                case .synth: "waveform.path"
-                case .layers: "square.3.layers.3d"
-                case .effects: "sparkles"
-                case .link: "dot.radiowaves.left.and.right"
-                case .studio: "record.circle"
-                }
                 dockButton(
                     title: tab.rawValue,
-                    icon: icon,
+                    icon: tab.iconName,
                     active: isSelected
                 ) {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {

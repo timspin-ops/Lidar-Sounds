@@ -1548,17 +1548,20 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         uiRefreshTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.bridge.lock.lock()
-                let m = self.bridge.latestMotion
-                let orch = self.bridge.latestOrchestra
-                let freq = self.bridge.latestHeadlineFreq
-                let note = self.bridge.latestHeadlineNote
-                let chord = self.bridge.latestChordName
-                let conduct = self.bridge.latestConductingLabel
-                let swishDir: Float = (CFAbsoluteTimeGetCurrent() - self.bridge.lastSwishWallTime) < 0.45
-                    ? self.bridge.lastSwishDir
-                    : 0
-                self.bridge.lock.unlock()
+                let (m, orch, freq, note, chord, conduct, swishDir) = self.bridge.lock.withLock {
+                    let sd: Float = (CFAbsoluteTimeGetCurrent() - self.bridge.lastSwishWallTime) < 0.45
+                        ? self.bridge.lastSwishDir
+                        : 0
+                    return (
+                        self.bridge.latestMotion,
+                        self.bridge.latestOrchestra,
+                        self.bridge.latestHeadlineFreq,
+                        self.bridge.latestHeadlineNote,
+                        self.bridge.latestChordName,
+                        self.bridge.latestConductingLabel,
+                        sd
+                    )
+                }
 
                 let audioTel = self.bridge.dsp.snapshotTelemetry()
                 self.motionSnapshot = m
