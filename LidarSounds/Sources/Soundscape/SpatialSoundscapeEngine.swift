@@ -1298,7 +1298,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         let mixer = engine.mainMixerNode
         let format = mixer.outputFormat(forBus: 0)
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Auralis_\(Int(Date().timeIntervalSince1970)).wav")
+            .appendingPathComponent("SoundJester_\(Int(Date().timeIntervalSince1970)).wav")
         do {
             let file = try AVAudioFile(forWriting: url, settings: format.settings)
             wavFile = file

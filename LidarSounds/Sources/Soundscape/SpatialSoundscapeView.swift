@@ -80,9 +80,9 @@ struct SpatialSoundscapeView: View {
             } else {
                 VStack(spacing: 8) {
                     topBar
-                    sensorContextBar
                     modeSelectorBar
                         .transition(.move(edge: .top).combined(with: .opacity))
+                    sensorContextBar
                     if engine.mode == .expression && consoleExpanded {
                         expressionStatusStrip
                             .transition(.opacity)
@@ -202,9 +202,8 @@ struct SpatialSoundscapeView: View {
                     }
                 }
 
-                sensorContextBar
-
                 modeSelectorBar
+                sensorContextBar
 
                 VStack(spacing: 7) {
                     Text(engine.activeNoteLabel)
@@ -944,75 +943,65 @@ struct SpatialSoundscapeView: View {
     // MARK: - VisionOS Floating Glass HUD & Dock
 
     private var topBar: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 8) {
             if let onClose {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 34, height: 38)
                         .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
+                        .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
                 }
             }
 
             Button {
                 showGuide = true
             } label: {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(engine.isAudioRunning && !engine.isMuted ? Color.cyan : Color.orange)
-                        .frame(width: 6, height: 6)
-                    Text("AURALIS")
-                        .font(.system(size: 10, weight: .black, design: .monospaced))
-                        .tracking(1.4)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(.white)
-                    Image(systemName: "questionmark.circle")
-                        .font(.system(size: 10, weight: .bold))
+                HStack(spacing: 7) {
+                    Image(systemName: "waveform.path")
+                        .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.cyan)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("SOUNDJESTER")
+                            .font(.system(size: 9, weight: .black, design: .monospaced))
+                            .tracking(0.6)
+                            .foregroundStyle(.white)
+                        Text(engine.isMuted ? "OUTPUT PAUSED" : "SPATIAL INSTRUMENT")
+                            .font(.system(size: 7, weight: .bold, design: .monospaced))
+                            .foregroundStyle(engine.isMuted ? .orange : .white.opacity(0.56))
+                    }
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
+                .padding(.horizontal, 10)
+                .frame(height: 40)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 13))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13)
+                        .stroke(Color.cyan.opacity(0.22), lineWidth: 0.8)
+                )
             }
 
-            HStack(spacing: 5) {
-                Text(engine.currentChordLabel)
-                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .foregroundStyle(.black)
-                    .frame(width: 62)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color(red: 0.98, green: 0.74, blue: 0.20))
-                    .clipShape(Capsule())
-
+            Spacer(minLength: 2)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("LIVE NOTE")
+                    .font(.system(size: 7, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.48))
                 Text(engine.activeNoteLabel)
-                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                    .font(.system(size: 12, weight: .black, design: .monospaced))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
                     .foregroundStyle(.cyan)
-                    .frame(width: 54)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().stroke(Color.cyan.opacity(0.28), lineWidth: 0.7))
-
-            Spacer(minLength: 4)
+            .frame(width: 58)
 
             Button {
                 engine.toggleMute()
             } label: {
                 Image(systemName: engine.isMuted ? "play.fill" : "stop.fill")
-                    .font(.system(size: 11, weight: .black))
+                    .font(.system(size: 12, weight: .black))
                     .foregroundStyle(engine.isMuted ? .mint : .white)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 38, height: 38)
                     .background(engine.isMuted ? Color.mint.opacity(0.16) : Color.red.opacity(0.30), in: Circle())
+                    .overlay(Circle().stroke(engine.isMuted ? Color.mint.opacity(0.55) : Color.red.opacity(0.45), lineWidth: 0.8))
             }
             .accessibilityLabel(engine.isMuted ? "Resume sound and MIDI" : "Stop sound and MIDI")
 
@@ -1045,22 +1034,39 @@ struct SpatialSoundscapeView: View {
                     Label(engine.isMuted ? "Resume sound and MIDI" : "Stop sound and MIDI", systemImage: engine.isMuted ? "speaker.wave.2.fill" : "speaker.slash.fill")
                 }
             } label: {
-                Label("TOOLS", systemImage: "ellipsis.circle")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .black))
                     .foregroundStyle(.cyan)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 7)
+                    .frame(width: 36, height: 36)
                     .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.cyan.opacity(0.35), lineWidth: 0.7))
+                    .overlay(Circle().stroke(Color.cyan.opacity(0.3), lineWidth: 0.7))
             }
-            .accessibilityHint("Sound, loop, visualization, camera, and mute controls")
+            .accessibilityLabel("More controls")
+            .accessibilityHint("Sound, loop, visualization, and camera controls")
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 17))
+        .overlay(
+            RoundedRectangle(cornerRadius: 17)
+                .stroke(
+                    LinearGradient(
+                        colors: [.cyan.opacity(0.24), .purple.opacity(0.14)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    lineWidth: 0.8
+                )
+        )
     }
 
     private var modeHintText: String {
         if engine.controllerOnly {
             switch engine.mode {
-            case .motionSonification: return "MOVE IN THE ROOM TO SEND MIDI"
+            case .motionSonification:
+                return engine.lidarTracksDistance
+                    ? "LiDAR DISTANCE → PITCH"
+                    : "ROOM MOTION → MIDI NOTES & CONTROLS"
             case .theremin: return "DISTANCE = PITCH · HEIGHT = VOLUME"
             case .expression:
                 return engine.sensorSource == .rearLiDAR
@@ -1070,12 +1076,18 @@ struct SpatialSoundscapeView: View {
             }
         }
         switch engine.mode {
-        case .motionSonification: return "Move or touch orb · Smile/Mouth sweeps"
+        case .motionSonification:
+            return engine.lidarTracksDistance && engine.sensorSource == .rearLiDAR
+                ? "LiDAR distance → pitch · move closer / farther"
+                : "Room motion → notes · touch orb for control"
         case .multiLayer: return "Wave in zones or touch orb"
         case .theremin: return "Distance = pitch · Height = volume"
         case .dualHandTheremin: return "Right hand = pitch · Left hand = volume"
         case .environmentalOrchestra: return "Point rear LiDAR at room & sweep"
-        case .expression: return "Open mouth wide · Smile · Hands"
+        case .expression:
+            return engine.sensorSource == .rearLiDAR
+                ? "Body movement · pose and expression"
+                : "Face expression · eyes, brows and head tilt"
         }
     }
 
@@ -1088,80 +1100,176 @@ struct SpatialSoundscapeView: View {
                 ? "BODY POSE + FACE → MIDI"
                 : "FACE + HANDS → MIDI"
         default:
-            return "ROOM MOTION → MIDI NOTES & CONTROLS"
+            return engine.lidarTracksDistance
+                ? "LiDAR DISTANCE → MIDI PITCH"
+                : "ROOM MOTION → MIDI NOTES & CONTROLS"
         }
     }
 
     private var sensorContextBar: some View {
-        let isFront = engine.sensorSource == .frontTrueDepth && !engine.isUpsideDownThereminActive && engine.isTrueDepthSupported
         let isHandMode = engine.mode == .theremin || engine.mode == .dualHandTheremin
         let hasHeldHand = engine.handSnapshot.hands.contains(where: \.isOutOfRange)
         let hasDetectedHand = engine.handSnapshot.handCount > 0
         let hasTouchInput = engine.activeTouchNormalized != nil
-        let statusText = hasHeldHand
-            ? "OUT OF RANGE · HOLDING LAST VALUE"
-            : (hasDetectedHand
-                ? "HAND DETECTED · \(modeHintText)"
-                : (hasTouchInput
-                    ? "TOUCH INPUT · \(modeHintText)"
-                    : (isHandMode ? "NO HAND · MOVE INTO RANGE" : modeHintText)))
-        return HStack(spacing: 6) {
-            HStack(spacing: 4) {
-                Image(systemName: isFront ? "faceid" : "sensor.tag.radiowaves.forward.fill")
-                    .font(.system(size: 9, weight: .bold))
-                Text(isFront ? "FRONT" : "BACK LiDAR")
-                    .font(.system(size: 9, weight: .black, design: .monospaced))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+        let expressionLive = engine.expressionState.detected
+        let motionLive = engine.motionSnapshot.motionMagnitude > 0.025
+        let statusTitle: String
+        let statusColor: Color
+        if isHandMode {
+            if hasHeldHand {
+                statusTitle = "OUT OF RANGE · HOLDING LAST VALUE"
+                statusColor = .orange
+            } else if hasDetectedHand || hasTouchInput {
+                statusTitle = hasTouchInput && !hasDetectedHand ? "TOUCH CONTROL LIVE" : "HAND TRACKING LIVE"
+                statusColor = .mint
+            } else {
+                statusTitle = "WAITING FOR HAND"
+                statusColor = .orange
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .foregroundStyle(.black)
-            .background(isFront ? Color.cyan : Color(red: 0.98, green: 0.74, blue: 0.20))
-            .clipShape(Capsule())
+        } else if engine.mode == .expression {
+            statusTitle = expressionLive ? "EXPRESSION TRACKING LIVE" : "WAITING FOR FACE / BODY"
+            statusColor = expressionLive ? .mint : .orange
+        } else if engine.lidarTracksDistance {
+            statusTitle = "LiDAR DISTANCE · \(String(format: "%.2f m", engine.motionSnapshot.proximityMeters))"
+            statusColor = .cyan
+        } else {
+            statusTitle = motionLive ? "LiDAR MOTION LIVE" : "LiDAR READY · MOVE IN VIEW"
+            statusColor = motionLive ? .mint : .orange
+        }
 
-            Text(statusText)
-                .font(.system(size: 8, weight: .semibold, design: .monospaced))
-                .foregroundStyle(hasHeldHand || (isHandMode && !hasDetectedHand && !hasTouchInput) ? .orange : .white.opacity(0.78))
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Spacer(minLength: 4)
-
+        return HStack(spacing: 9) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 8, height: 8)
+                .shadow(color: statusColor.opacity(0.75), radius: 5)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(statusTitle)
+                    .font(.system(size: 8, weight: .black, design: .monospaced))
+                    .foregroundStyle(statusColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(modeHintText)
+                    .font(.system(size: 8, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if !engine.controllerOnly {
                 Button {
                     showMappingMonitor = true
                 } label: {
-                    Text("MAP")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(.cyan)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.cyan.opacity(0.35), lineWidth: 0.7))
+                    Label("MAP", systemImage: "slider.horizontal.3")
+                        .font(.system(size: 8, weight: .black, design: .monospaced))
+                        .labelStyle(.titleAndIcon)
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(Color.green.opacity(0.11), in: Capsule())
+                        .overlay(Capsule().stroke(Color.green.opacity(0.35), lineWidth: 0.7))
+                }
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 13))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13)
+                .stroke(Color.white.opacity(0.12), lineWidth: 0.7)
+        )
+    }
+
+    private var modeSelectorBar: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                sensorSelectorButton("FRONT", detail: "TRUEDEPTH", icon: "faceid", sensor: .frontTrueDepth)
+                sensorSelectorButton("BACK", detail: "LiDAR", icon: "sensor.tag.radiowaves.forward.fill", sensor: .rearLiDAR)
+            }
+            HStack(spacing: 7) {
+                if engine.sensorSource == .frontTrueDepth {
+                    performanceModeButton(
+                        "THEREMIN",
+                        subtitle: "Hand distance → pitch",
+                        icon: "hand.raised.fill",
+                        mode: .theremin,
+                        sensor: .frontTrueDepth
+                    )
+                    performanceModeButton(
+                        "EXPRESSION",
+                        subtitle: "Eyes · brows · head",
+                        icon: "face.smiling.inverse",
+                        mode: .expression,
+                        sensor: .frontTrueDepth
+                    )
+                } else {
+                    performanceModeButton(
+                        "LiDAR SCAN",
+                        subtitle: engine.lidarTracksDistance ? "Distance → pitch" : "Room motion → notes",
+                        icon: "sensor.tag.radiowaves.forward.fill",
+                        mode: .motionSonification,
+                        sensor: .rearLiDAR
+                    )
+                    performanceModeButton(
+                        "BODY MOVEMENT",
+                        subtitle: "Pose → expression",
+                        icon: "figure.arms.open",
+                        mode: .expression,
+                        sensor: .rearLiDAR
+                    )
                 }
             }
         }
     }
 
-    private var modeSelectorBar: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 5) {
-                performanceModeButton("FRONT · THEREMIN", icon: "hand.raised.fill", mode: .theremin, sensor: .frontTrueDepth)
-                performanceModeButton("FRONT · EXPRESSION", icon: "face.smiling.inverse", mode: .expression, sensor: .frontTrueDepth)
+    private func sensorSelectorButton(
+        _ title: String,
+        detail: String,
+        icon: String,
+        sensor: SensorSourceMode
+    ) -> some View {
+        let active = engine.sensorSource == sensor
+        return Button {
+            guard !active else { return }
+            let defaultMode: SoundscapeMode = sensor == .frontTrueDepth ? .theremin : .motionSonification
+            engine.selectPerformance(mode: defaultMode, sensor: sensor)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .bold))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                    Text(detail)
+                        .font(.system(size: 7, weight: .bold, design: .monospaced))
+                        .opacity(active ? 0.7 : 0.48)
+                }
+                Spacer(minLength: 0)
+                if active {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .bold))
+                }
             }
-            HStack(spacing: 5) {
-                performanceModeButton("BACK · LiDAR SCAN", icon: "sensor.tag.radiowaves.forward.fill", mode: .motionSonification, sensor: .rearLiDAR)
-                performanceModeButton("BACK · BODY MOVE", icon: "figure.arms.open", mode: .expression, sensor: .rearLiDAR)
+            .foregroundStyle(active ? .black : .white.opacity(0.78))
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity, minHeight: 39)
+            .background {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(active
+                          ? LinearGradient(colors: [.cyan, Color(red: 0.42, green: 0.82, blue: 0.98)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                          : LinearGradient(colors: [Color.white.opacity(0.09), Color.white.opacity(0.045)], startPoint: .top, endPoint: .bottom))
             }
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(active ? Color.cyan.opacity(0.65) : Color.white.opacity(0.12), lineWidth: 0.8)
+            )
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func performanceModeButton(
         _ title: String,
+        subtitle: String,
         icon: String,
         mode: SoundscapeMode,
         sensor: SensorSourceMode
@@ -1170,21 +1278,43 @@ struct SpatialSoundscapeView: View {
         return Button {
             engine.selectPerformance(mode: mode, sensor: sensor)
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 8) {
                 Image(systemName: icon)
-                    .font(.system(size: 10, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 8, weight: .black, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Text(subtitle)
+                        .font(.system(size: 7, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .opacity(active ? 0.72 : 0.52)
+                }
+                Spacer(minLength: 0)
+                if active {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 8, weight: .black))
+                }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 9)
             .foregroundStyle(active ? .black : .white)
-            .background(active ? Color.cyan : Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 47)
+            .background {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(active
+                          ? LinearGradient(colors: [Color.mint, Color.cyan], startPoint: .topLeading, endPoint: .bottomTrailing)
+                          : LinearGradient(colors: [Color.white.opacity(0.075), Color.white.opacity(0.035)], startPoint: .top, endPoint: .bottom))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(active ? Color.mint.opacity(0.7) : Color.white.opacity(0.12), lineWidth: 0.8)
+            )
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private var floatingGlassDock: some View {
@@ -1844,7 +1974,7 @@ private struct StudioConsoleSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button(action: onOpenGuide) {
-                Label("Open Illustrated Auralis Guide", systemImage: "book.pages.fill")
+                Label("Open Illustrated SoundJester Guide", systemImage: "book.pages.fill")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
@@ -2106,7 +2236,7 @@ private struct AuralisProCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("AURALIS PRO")
+                Text("SOUNDJESTER PRO")
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .foregroundStyle(.cyan)
                 Spacer()

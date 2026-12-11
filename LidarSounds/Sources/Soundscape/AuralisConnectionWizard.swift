@@ -12,7 +12,7 @@ struct AuralisLaunchOverlay: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 16) {
-                Text("AURALIS")
+                Text("SOUNDJESTER")
                     .font(.system(size: 24, weight: .black, design: .monospaced))
                     .tracking(4)
                     .foregroundStyle(
@@ -369,7 +369,7 @@ struct AuralisConnectionWizard: View {
             infoBox(
                 title: "Ready to Control External Synth",
                 items: [
-                    "Choose whether to hear ONLY your external synth (Controller Mode) or layer Auralis + your external synth together.",
+                    "Choose whether to hear ONLY your external synth (Controller Mode) or layer SoundJester + your external synth together.",
                     "You can return to this wizard anytime from LINK → Open Connection Wizard."
                 ]
             )

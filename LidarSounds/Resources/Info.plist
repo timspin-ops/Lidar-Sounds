@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Auralis</string>
+	<string>SoundJester</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>$(PRODUCT_NAME)</string>
+	<string>SoundJester</string>
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
@@ -25,11 +25,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Auralis uses LiDAR, TrueDepth, and the camera to turn real-world motion, hands, and body expression into spatial synthesizer music.</string>
+	<string>SoundJester uses LiDAR, TrueDepth, and the camera to turn real-world motion, hands, and body expression into spatial synthesizer music.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Auralis uses Bluetooth to connect wirelessly to MIDI synthesizers and iPads.</string>
+	<string>SoundJester uses Bluetooth to connect wirelessly to MIDI synthesizers and iPads.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Auralis sends real-time OSC performance control data over your local Wi-Fi network.</string>
+	<string>SoundJester sends real-time OSC performance control data over your local Wi-Fi network.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

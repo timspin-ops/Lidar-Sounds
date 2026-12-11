@@ -42,9 +42,9 @@ struct SoundscapeSplashView: View {
                     Spacer()
 
                     VStack(spacing: 8) {
-                        Text("AURALIS")
-                            .font(.system(size: 34, weight: .black, design: .rounded))
-                            .tracking(4)
+                        Text("SOUNDJESTER")
+                            .font(.system(size: 29, weight: .black, design: .rounded))
+                            .tracking(2.4)
                             .foregroundStyle(
                                 LinearGradient(
                                     colors: [

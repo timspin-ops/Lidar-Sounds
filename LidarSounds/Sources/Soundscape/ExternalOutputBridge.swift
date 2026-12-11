@@ -60,7 +60,7 @@ struct ExternalMIDIMapping: Equatable, Sendable {
     var lidarMotionCC: MIDICCTarget = .noteAndModWheel
 }
 
-/// Streams real-time performance telemetry from Auralis to CoreMIDI / Bluetooth MIDI
+/// Streams real-time performance telemetry from SoundJester to CoreMIDI / Bluetooth MIDI
 /// and Wi-Fi OSC over UDP (`Network.framework`).
 @MainActor
 final class ExternalOutputBridge: ObservableObject {
@@ -153,7 +153,7 @@ final class ExternalOutputBridge: ObservableObject {
     private func ensureMIDISetup() {
         guard midiClient == 0 else { return }
         var client: MIDIClientRef = 0
-        let status = MIDIClientCreateWithBlock("AuralisMIDI" as CFString, &client) { [weak self] _ in
+        let status = MIDIClientCreateWithBlock("SoundJesterMIDI" as CFString, &client) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.refreshDestinations()
             }
@@ -162,7 +162,7 @@ final class ExternalOutputBridge: ObservableObject {
         midiClient = client
 
         var port: MIDIPortRef = 0
-        if MIDIOutputPortCreate(client, "AuralisOut" as CFString, &port) == noErr {
+        if MIDIOutputPortCreate(client, "SoundJesterOut" as CFString, &port) == noErr {
             outputPort = port
         }
     }

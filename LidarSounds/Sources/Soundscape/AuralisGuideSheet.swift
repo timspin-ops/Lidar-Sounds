@@ -141,7 +141,7 @@ struct AuralisGuideSheet: View {
                 .padding(16)
             }
             .background(Color(red: 0.02, green: 0.025, blue: 0.05))
-            .navigationTitle("Auralis Performance Guide")
+            .navigationTitle("SoundJester Performance Guide")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

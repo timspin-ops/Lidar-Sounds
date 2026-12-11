@@ -1,7 +1,7 @@
 import Foundation
 import StoreKit
 
-/// StoreKit 2 entitlement manager for Auralis Pro synth engines & preset packs.
+/// StoreKit 2 entitlement manager for SoundJester Pro synth engines & preset packs.
 @MainActor
 final class AuralisStore: ObservableObject {
     /// Flip to `true` once In-App Purchases are configured in App Store Connect.
@@ -39,7 +39,7 @@ final class AuralisStore: ObservableObject {
         }
         isProUnlocked = unlocked
         statusMessage = unlocked
-            ? (Self.enforcePaywall ? "Auralis Pro Active" : "Beta — All Pro Engines Unlocked")
+            ? (Self.enforcePaywall ? "SoundJester Pro Active" : "Beta — All Pro Engines Unlocked")
             : "Free Tier (Analog VA)"
     }
 
