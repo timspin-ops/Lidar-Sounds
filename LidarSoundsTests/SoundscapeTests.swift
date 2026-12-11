@@ -461,10 +461,11 @@ final class SoundscapeTests: XCTestCase {
         }
 
         let closeForward = frequency(at: 0.14, closerRaisesPitch: true)
+        let interiorForward = frequency(at: 0.23, closerRaisesPitch: true)
         let farForward = frequency(at: 0.30, closerRaisesPitch: true)
         XCTAssertGreaterThan(closeForward, farForward)
-        let closeMidi = MusicalPitchMapper.frequencyToMIDI(closeForward)
-        XCTAssertGreaterThan(abs(closeMidi.rounded() - closeMidi), 0.05,
+        let interiorMidi = MusicalPitchMapper.frequencyToMIDI(interiorForward)
+        XCTAssertGreaterThan(abs(interiorMidi.rounded() - interiorMidi), 0.05,
                              "Default Theremin pitch should not snap to semitones")
 
         let closeReversed = frequency(at: 0.14, closerRaisesPitch: false)
