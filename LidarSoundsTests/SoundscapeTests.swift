@@ -4,6 +4,25 @@ import simd
 
 final class SoundscapeTests: XCTestCase {
 
+    func testMIDINoteMappingUsesConfiguredRangeAndDirection() {
+        XCTAssertEqual(
+            ExternalOutputBridge.mappedMIDINote(value: 0, low: 36, high: 96, ascending: true),
+            36
+        )
+        XCTAssertEqual(
+            ExternalOutputBridge.mappedMIDINote(value: 1, low: 36, high: 96, ascending: true),
+            96
+        )
+        XCTAssertEqual(
+            ExternalOutputBridge.mappedMIDINote(value: 0, low: 36, high: 96, ascending: false),
+            96
+        )
+        XCTAssertEqual(
+            ExternalOutputBridge.mappedMIDINote(value: 2, low: -10, high: 150, ascending: true),
+            127
+        )
+    }
+
     func testExponentialPitchMappingAndScaleQuantization() {
         let low = MusicalPitchMapper.exponentialFrequency(normalized: 0.0, minHz: 110.0, octaves: 3.0)
         let mid = MusicalPitchMapper.exponentialFrequency(normalized: 0.5, minHz: 110.0, octaves: 3.0)
@@ -227,6 +246,40 @@ final class SoundscapeTests: XCTestCase {
         let midi = MusicalPitchMapper.frequencyToMIDI(musicalOut.activeFrequencyHz)
         let pc = ((Int(round(midi)) % 12) + 12) % 12
         XCTAssertTrue([0, 2, 4, 7, 9].contains(pc))
+    }
+
+    func testLiDARDistanceModeRespondsToNearbyStaticDepthAndFallsSilentAtRangeLimit() {
+        var config = SoundscapeMappingBuilder.ConfigSnapshot()
+        config.mode = .motionSonification
+        config.lidarTracksDistance = true
+        config.useFrontTrueDepthGlobal = false
+
+        var motion = MotionAnalysisSnapshot()
+        motion.proximityMeters = 0.5
+        let nearby = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: motion,
+            hands: HandTrackingSnapshot(),
+            orchestraVoices: [],
+            touchPrimary: nil,
+            touchSecondary: nil,
+            impulseID: 1
+        )
+        XCTAssertTrue(nearby.packet.voice0.active)
+        XCTAssertTrue(nearby.packet.voice1.active)
+
+        motion.proximityMeters = 4.5
+        let outOfRange = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: motion,
+            hands: HandTrackingSnapshot(),
+            orchestraVoices: [],
+            touchPrimary: nil,
+            touchSecondary: nil,
+            impulseID: 2
+        )
+        XCTAssertFalse(outOfRange.packet.voice0.active)
+        XCTAssertFalse(outOfRange.packet.voice1.active)
     }
 
     func testHarmonicProgressionEvolvesChordsAndAdaptsToMood() {

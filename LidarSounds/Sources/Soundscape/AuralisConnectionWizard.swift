@@ -71,7 +71,7 @@ struct AuralisLaunchOverlay: View {
                                 .font(.system(size: 12))
                                 .foregroundStyle(.cyan)
                         }
-                        Text("Guided wizard for iPad (GarageBand, Synth One), Bluetooth MIDI, Wi-Fi OSC & USB hardware synths + custom gesture mapping.")
+                        Text("Connect GarageBand, Bluetooth MIDI, Wi-Fi OSC, or USB synths. Set every control mapping later in the Live Mappings panel.")
                             .font(.system(size: 11))
                             .foregroundStyle(.white.opacity(0.75))
                             .multilineTextAlignment(.leading)
@@ -163,7 +163,7 @@ struct AuralisConnectionWizard: View {
     }
 
     private var stepHeader: some View {
-        let titles = ["1. Connect", "2. Map Gestures", "3. Perform"]
+        let titles = ["1. Connect", "2. Routes", "3. Perform"]
         return HStack(spacing: 6) {
             ForEach(0..<3, id: \.self) { idx in
                 Button {
@@ -355,76 +355,13 @@ struct AuralisConnectionWizard: View {
     private var step2MappingView: some View {
         VStack(alignment: .leading, spacing: 10) {
             infoBox(
-                title: "Map Actions to Your External Synth",
+                title: "Mappings stay in one place",
                 items: [
-                    "Choose which MIDI CC each gesture sends (filter cutoff, resonance, volume, echo, mod wheel, and more).",
-                    "Tip: Put your synth knob into 'MIDI Learn' mode, then tap 'Learn' next to any gesture!"
+                    "Connecting does not assign controls. Close setup and open Live Mappings on the instrument screen.",
+                    "Tap any MIDI target beside its green live-value bar to choose Off, Note, Pitch Bend, or a specific CC."
                 ]
             )
-
-            ccRow("Hand Height (Theremin)", target: $output.mapping.handHeightCC)
-            ccRow("Fingers Up (0–5)", target: $output.mapping.fingersCC)
-            ccRow("Hand Size", target: $output.mapping.handSizeCC)
-            ccRow("Hands Apart/Together", target: $output.mapping.twoHandSpreadCC)
-            ccRow("Mouth Open (Face)", target: $output.mapping.mouthOpenCC)
-            ccRow("Smile (Face)", target: $output.mapping.smileCC)
-            ccRow("Brow Raise (Face)", target: $output.mapping.browCC)
-            ccRow("Eyes Open (Face)", target: $output.mapping.eyeOpennessCC)
-            ccRow("LiDAR Room Motion", target: $output.mapping.lidarMotionCC)
         }
-    }
-
-    private func ccRow(_ title: String, target: Binding<MIDICCTarget>) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                Button("Learn") {
-                    output.sendLearnPulse(cc: target.wrappedValue)
-                }
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Color.cyan.opacity(0.22))
-                .foregroundStyle(.cyan)
-                .clipShape(Capsule())
-            }
-            Menu {
-                ForEach(MIDICCTarget.allCases) { cc in
-                    Button {
-                        target.wrappedValue = cc
-                    } label: {
-                        if target.wrappedValue == cc {
-                            Label(cc.label, systemImage: "checkmark")
-                        } else {
-                            Text(cc.label)
-                        }
-                    }
-                }
-            } label: {
-                HStack {
-                    Text(target.wrappedValue.label)
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .bold))
-                }
-                .foregroundStyle(.cyan)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(Color.cyan.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color.white.opacity(0.06))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     private var step3PerformView: some View {

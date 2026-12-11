@@ -19,10 +19,18 @@ final class ExpressionTracker: @unchecked Sendable {
     private var isProcessingRear = false
     private var previousWristCenter: SIMD2<Float>?
     private var previousTimestamp: TimeInterval = 0
+    private var generation: UInt64 = 0
+    private var smoothingRetention: Float = 0.72
 
     func setCalibration(_ cal: FaceCalibrationConfig) {
         lock.lock()
         calibration = cal
+        lock.unlock()
+    }
+
+    func setSmoothingRetention(_ value: Float) {
+        lock.lock()
+        smoothingRetention = max(0, min(0.95, value))
         lock.unlock()
     }
 
@@ -56,6 +64,12 @@ final class ExpressionTracker: @unchecked Sendable {
         state = ExpressionState()
         previousWristCenter = nil
         previousTimestamp = 0
+        latestRawMouth = 0
+        latestRawSmile = 0
+        latestRawBrow = 0
+        latestRawTilt = 0
+        generation &+= 1
+        isProcessingRear = false
     }
 
     func currentState() -> ExpressionState {
@@ -75,15 +89,18 @@ final class ExpressionTracker: @unchecked Sendable {
         let browDownR = shapes[.browDownRight]?.floatValue ?? 0
         let jawOpen = shapes[.jawOpen]?.floatValue ?? 0
         let browUp = shapes[.browInnerUp]?.floatValue ?? 0
-        let eyeOpen = 1.0 - 0.5 * (
-            (shapes[.eyeBlinkLeft]?.floatValue ?? 0) +
-            (shapes[.eyeBlinkRight]?.floatValue ?? 0)
-        )
+        let eyeOpenLeft = 1.0 - (shapes[.eyeBlinkLeft]?.floatValue ?? 0)
+        let eyeOpenRight = 1.0 - (shapes[.eyeBlinkRight]?.floatValue ?? 0)
+        let eyeOpen = 0.5 * (eyeOpenLeft + eyeOpenRight)
 
         let rawSmileBase = 0.5 * (smileL + smileR)
         let rawFrown = min(1.0, max(0.5 * (frownL + frownR) * 1.45, 0.5 * (browDownL + browDownR) * 0.95))
         let rawMouthBase = jawOpen
-        let rawBrowBase = browUp
+        let browOuterLeft = shapes[.browOuterUpLeft]?.floatValue ?? 0
+        let browOuterRight = shapes[.browOuterUpRight]?.floatValue ?? 0
+        let rawBrowLeft = max(browUp, browOuterLeft)
+        let rawBrowRight = max(browUp, browOuterRight)
+        let rawBrowBase = 0.5 * (rawBrowLeft + rawBrowRight)
 
         let facePos = SIMD3<Float>(
             faceAnchor.transform.columns.3.x,
@@ -116,13 +133,19 @@ final class ExpressionTracker: @unchecked Sendable {
         let rawSmile = scaleCal(rawSmileBase, neutral: cal.neutralSmile, peak: cal.maxSmile)
         let rawMouth = scaleCal(rawMouthBase, neutral: cal.neutralMouth, peak: cal.maxMouth)
         let rawBrow = scaleCal(rawBrowBase, neutral: cal.neutralBrow, peak: cal.maxBrow)
+        let rawBrowL = scaleCal(rawBrowLeft, neutral: cal.neutralBrow, peak: cal.maxBrow)
+        let rawBrowR = scaleCal(rawBrowRight, neutral: cal.neutralBrow, peak: cal.maxBrow)
         let rollTilt = max(-1.0, min(1.0, (rawTilt - cal.neutralTilt) * min(1.6, max(0.8, cal.sensitivity * 0.65))))
 
-        let a: Float = 0.28
+        let a = 1 - smoothingRetention
         let s = state.detected ? (state.smileAmount * (1 - a) + rawSmile * a) : rawSmile
         let f = state.detected ? (state.frownAmount * (1 - a) + rawFrown * a) : rawFrown
         let m = state.detected ? (state.mouthOpenAmount * (1 - a) + rawMouth * a) : rawMouth
         let b = state.detected ? (state.browRaiseAmount * (1 - a) + rawBrow * a) : rawBrow
+        let bL = state.detected ? (state.leftBrowRaise * (1 - a) + rawBrowL * a) : rawBrowL
+        let bR = state.detected ? (state.rightBrowRaise * (1 - a) + rawBrowR * a) : rawBrowR
+        let eyeL = state.detected ? (state.leftEyeOpenness * (1 - a) + eyeOpenLeft * a) : eyeOpenLeft
+        let eyeR = state.detected ? (state.rightEyeOpenness * (1 - a) + eyeOpenRight * a) : eyeOpenRight
         let eyes = state.detected ? (state.eyeOpenness * (1 - a) + eyeOpen * a) : eyeOpen
         let t = state.detected ? (state.headTilt * (1 - a) + rollTilt * a) : rollTilt
         let d = state.detected ? (state.distanceMeters * (1 - a) + dist * a) : dist
@@ -135,6 +158,10 @@ final class ExpressionTracker: @unchecked Sendable {
             mouthOpenAmount: m,
             browRaiseAmount: b,
             eyeOpenness: max(0, min(1, eyes)),
+            leftEyeOpenness: max(0, min(1, eyeL)),
+            rightEyeOpenness: max(0, min(1, eyeR)),
+            leftBrowRaise: bL,
+            rightBrowRaise: bR,
             eyesTracked: faceAnchor.isTracked,
             headTilt: t,
             distanceMeters: d,
@@ -159,13 +186,16 @@ final class ExpressionTracker: @unchecked Sendable {
             return
         }
         isProcessingRear = true
+        let jobGeneration = generation
         lock.unlock()
 
         visionQueue.async { [weak self] in
             guard let self else { return }
             defer {
                 self.lock.lock()
-                self.isProcessingRear = false
+                if self.generation == jobGeneration {
+                    self.isProcessingRear = false
+                }
                 self.lock.unlock()
             }
 
@@ -303,6 +333,8 @@ final class ExpressionTracker: @unchecked Sendable {
             var frown: Float = 0
             var mouthOpen: Float = 0
             var eyeOpenness: Float = 1
+            var leftEyeOpenness: Float = 1
+            var rightEyeOpenness: Float = 1
             var eyesTracked = false
             if let face = faceReq.results?.first {
                 detected = true
@@ -317,7 +349,11 @@ final class ExpressionTracker: @unchecked Sendable {
                     let height = Float(maxY - minY)
                     return max(0, min(1, (height / width - 0.08) / 0.28))
                 }
-                let eyeValues = [eyeOpenAmount(face.landmarks?.leftEye), eyeOpenAmount(face.landmarks?.rightEye)].compactMap { $0 }
+                let leftEye = eyeOpenAmount(face.landmarks?.leftEye)
+                let rightEye = eyeOpenAmount(face.landmarks?.rightEye)
+                leftEyeOpenness = leftEye ?? rightEye ?? 1
+                rightEyeOpenness = rightEye ?? leftEye ?? 1
+                let eyeValues = [leftEye, rightEye].compactMap { $0 }
                 if !eyeValues.isEmpty {
                     eyeOpenness = eyeValues.reduce(0, +) / Float(eyeValues.count)
                     eyesTracked = true
@@ -350,7 +386,11 @@ final class ExpressionTracker: @unchecked Sendable {
             let dist = self.sampleCenterDepth(atScreenPoint: subjectCenter, depthBuffer: depthBuffer) ?? 1.4
 
             self.lock.lock()
-            let a: Float = 0.30
+            guard self.generation == jobGeneration else {
+                self.lock.unlock()
+                return
+            }
+            let a = 1 - self.smoothingRetention
             let prev = self.state
             let s = prev.detected ? (prev.smileAmount * (1 - a) + smile * a) : smile
             let f = prev.detected ? (prev.frownAmount * (1 - a) + frown * a) : frown
@@ -371,6 +411,8 @@ final class ExpressionTracker: @unchecked Sendable {
                 mouthOpenAmount: m,
                 browRaiseAmount: ah,
                 eyeOpenness: eyes,
+                leftEyeOpenness: leftEyeOpenness,
+                rightEyeOpenness: rightEyeOpenness,
                 eyesTracked: eyesTracked,
                 headTilt: ht,
                 distanceMeters: dist,

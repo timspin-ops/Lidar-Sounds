@@ -12,6 +12,7 @@ import simd
 enum SoundscapeMappingBuilder {
     struct ConfigSnapshot: Sendable {
         var mode: SoundscapeMode = .motionSonification
+        var lidarTracksDistance: Bool = false
         var sonificationStyle: SonificationStyle = .musical
         var selectedEngine: SynthEngineType = .analogSynth
         var scale: MusicalScale = .pentatonic
@@ -21,6 +22,8 @@ enum SoundscapeMappingBuilder {
         var thereminRangeMeters: Float = 0.34 // ~1.1 ft default close-range playability
         var thereminMinFrequencyHz: Float = 110
         var thereminResonance: Float = 0.08
+        var motionSmoothing: Float = 0.84
+        var trackingSmoothing: Float = 0.65
         var closerRaisesPitch: Bool = true
         var holdHandWhenLost: Bool = true
         var autoEvolveHarmony: Bool = true
@@ -160,7 +163,9 @@ enum SoundscapeMappingBuilder {
             if isRaw {
                 let proxNorm = max(0, min(1, 1.0 - (motion.proximityMeters - 0.25) / 3.55))
                 let rawHz = MusicalPitchMapper.exponentialFrequency(normalized: proxNorm, minHz: 73.42, octaves: 3.5)
-                let speedGain = min(0.92, motion.rawMagnitude * 1.45 + motion.motionSpeed * 0.28)
+                let speedGain = config.lidarTracksDistance && !config.useFrontTrueDepthGlobal
+                    ? proxNorm * 0.24
+                    : min(0.92, motion.rawMagnitude * 1.45 + motion.motionSpeed * 0.28)
                 let cutoff = 300.0 + motion.motionSmoothness * 7500.0
 
                 var v0 = VoiceControlTarget()
@@ -183,7 +188,11 @@ enum SoundscapeMappingBuilder {
                 let touchEnergy: Float = (touchPrimary?.detected == true) ? 0.58 : 0.0
                 let handEnergy: Float = hands.handCount > 0 ? max(0.30, hands.primaryHand.heightNormalized * 0.65) : 0.0
                 let faceEnergy: Float = expression.detected ? max(0.18, max(expression.mouthOpenAmount, expression.smileAmount) * 0.85) : 0.0
-                let energy = max(motion.motionMagnitude, max(min(1.0, motion.motionSpeed * 0.45), max(touchEnergy, max(handEnergy, faceEnergy))))
+                let distanceNorm = max(0, min(1, 1.0 - (motion.proximityMeters - 0.25) / 3.55))
+                let motionEnergy = config.lidarTracksDistance && !config.useFrontTrueDepthGlobal
+                    ? distanceNorm * 0.28
+                    : max(motion.motionMagnitude, min(1.0, motion.motionSpeed * 0.45))
+                let energy = max(motionEnergy, max(touchEnergy, max(handEnergy, faceEnergy)))
 
                 if energy < 0.035 && !expression.detected && hands.handCount == 0 && touchPrimary?.detected != true {
                     headlineFreq = 0
@@ -208,17 +217,22 @@ enum SoundscapeMappingBuilder {
                     let proxNorm = max(0, min(1, 1.0 - (motion.proximityMeters - 0.35) / 3.2))
                     let panNorm = max(0, min(1, (touchPrimary.map { ($0.screenPosition.x - 0.5) * 2.0 } ?? motion.motionDirection.x) * 0.5 + 0.5))
                     let motifStep = Float(Int(floor(sessionElapsed * 1.4)) % 4) * 0.075
-                    let motionPitchNorm = max(
-                        0,
-                        min(
-                            1,
-                            heightNorm * 0.46
-                            + motion.motionMagnitude * 0.24
-                            + proxNorm * 0.16
-                            + panNorm * 0.14
-                            + motifStep
+                    let motionPitchNorm: Float
+                    if config.lidarTracksDistance && !config.useFrontTrueDepthGlobal {
+                        motionPitchNorm = proxNorm
+                    } else {
+                        motionPitchNorm = max(
+                            0,
+                            min(
+                                1,
+                                heightNorm * 0.46
+                                + motion.motionMagnitude * 0.24
+                                + proxNorm * 0.16
+                                + panNorm * 0.14
+                                + motifStep
+                            )
                         )
-                    )
+                    }
                     let rawLead = MusicalPitchMapper.exponentialFrequency(normalized: motionPitchNorm, minHz: 130.81, octaves: 2.2)
                     let tunedLead = MusicalPitchMapper.mapFrequency(
                         rawLead,
@@ -305,7 +319,7 @@ enum SoundscapeMappingBuilder {
                     quantizeAmount: 1.0
                 )
 
-                let baseIdle: Float = (layer.engine == .ambientPad || layer.engine == .drone) ? 0.06 : 0.0
+                let baseIdle: Float = 0.0
                 let layerGain = min(0.75, (baseIdle + metrics.energy * 0.85) * layer.volume)
                 var v = VoiceControlTarget()
                 v.active = layerGain > 0.015
@@ -966,10 +980,10 @@ private final class SoundscapePipelineBridge: @unchecked Sendable {
 @MainActor
 final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelegate {
     // Instrument Controls
-    @Published var mode: SoundscapeMode = .motionSonification {
+    @Published var mode: SoundscapeMode = .theremin {
         didSet {
             syncConfigSnapshot()
-            if oldValue != mode {
+            if oldValue != mode && !isApplyingPerformanceSelection {
                 reconfigureARSessionForCurrentMode()
             }
         }
@@ -1001,16 +1015,17 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             let exprSrc: ExpressionCameraSource = isFront ? .frontTrueDepth : .rearPerson
             if expressionCameraSource != exprSrc { expressionCameraSource = exprSrc }
             syncConfigSnapshot()
-            if oldValue != sensorSource {
+            if oldValue != sensorSource && !isApplyingPerformanceSelection {
                 reconfigureARSessionForCurrentMode()
             }
         }
     }
+    @Published var lidarTracksDistance = false { didSet { syncConfigSnapshot() } }
     @Published var calibrationFeedback: String = ""
     @Published var expressionCameraSource: ExpressionCameraSource = .frontTrueDepth {
         didSet {
             syncConfigSnapshot()
-            if mode == .expression && oldValue != expressionCameraSource {
+            if mode == .expression && oldValue != expressionCameraSource && !isApplyingPerformanceSelection {
                 reconfigureARSessionForCurrentMode()
             }
         }
@@ -1018,7 +1033,9 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     @Published var useFrontTrueDepthForHands: Bool = true {
         didSet {
             syncConfigSnapshot()
-            if (mode == .dualHandTheremin || mode == .theremin) && oldValue != useFrontTrueDepthForHands {
+            if (mode == .dualHandTheremin || mode == .theremin)
+                && oldValue != useFrontTrueDepthForHands
+                && !isApplyingPerformanceSelection {
                 reconfigureARSessionForCurrentMode()
             }
         }
@@ -1033,12 +1050,24 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         }
     }
     @Published var lastSwishDirection: Float = 0
-    @Published var tinyMovementBoost: Float = 1.8 { didSet { syncTinyBoost() } }
+    @Published var tinyMovementBoost: Float = 0.8 { didSet { syncTinyBoost() } }
+    @Published var motionSmoothing: Float = 0.84 { didSet { syncConfigSnapshot() } }
+    @Published var trackingSmoothing: Float = 0.65 {
+        didSet {
+            bridge.expressionTracker.setSmoothingRetention(trackingSmoothing)
+            syncConfigSnapshot()
+        }
+    }
     @Published var layers: [SoundscapeLayerConfig] = SoundscapeLayerConfig.defaultLayers { didSet { syncConfigSnapshot() } }
     @Published var effects: AudioEffectsRack = .musicalDefault { didSet { syncConfigSnapshot() } }
 
     // Session & UX Toggles
-    @Published var isMuted: Bool = false { didSet { syncConfigSnapshot() } }
+    @Published var isMuted: Bool = false {
+        didSet {
+            syncConfigSnapshot()
+            if isMuted { externalOutput.allNotesOff() }
+        }
+    }
     @Published var controllerOnly: Bool = false { didSet { syncConfigSnapshot() } }
     @Published var isAudioRunning: Bool = false
     @Published var showCameraFeed: Bool = true
@@ -1101,6 +1130,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     private var wavTempURL: URL?
     private let motionManager = CMMotionManager()
     private var isRunningSession = false
+    private var isApplyingPerformanceSelection = false
 
     // CoreMotion flip hysteresis
     private var previousModeBeforeFlip: SoundscapeMode?
@@ -1111,6 +1141,8 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     override init() {
         super.init()
         bridge.isTrueDepthSupportedFlag = isTrueDepthSupported
+        bridge.expressionTracker.setSmoothingRetention(trackingSmoothing)
+        syncTinyBoost()
         arSession.delegate = self
         syncConfigSnapshot()
     }
@@ -1146,8 +1178,16 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         isMuted.toggle()
         if isMuted {
             clearLoop()
-            externalOutput.allNotesOff()
         }
+    }
+
+    func selectPerformance(mode: SoundscapeMode, sensor: SensorSourceMode) {
+        guard self.mode != mode || sensorSource != sensor else { return }
+        isApplyingPerformanceSelection = true
+        sensorSource = sensor
+        self.mode = mode
+        isApplyingPerformanceSelection = false
+        reconfigureARSessionForCurrentMode()
     }
 
     func randomizeSetup() {
@@ -1331,6 +1371,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     private func syncConfigSnapshot() {
         var snap = SoundscapeMappingBuilder.ConfigSnapshot(
             mode: mode,
+            lidarTracksDistance: lidarTracksDistance,
             sonificationStyle: sonificationStyle,
             selectedEngine: selectedEngine,
             scale: scale,
@@ -1340,6 +1381,8 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             thereminRangeMeters: thereminRangeMeters,
             thereminMinFrequencyHz: thereminMinFrequencyHz,
             thereminResonance: thereminResonance,
+            motionSmoothing: motionSmoothing,
+            trackingSmoothing: trackingSmoothing,
             closerRaisesPitch: closerRaisesPitch,
             holdHandWhenLost: holdHandWhenLost,
             autoEvolveHarmony: autoEvolveHarmony,
@@ -1537,8 +1580,28 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
 
     private func reconfigureARSessionForCurrentMode() {
         guard isRunningSession else { return }
+        externalOutput.allNotesOff()
+        bridge.motionAnalyzer.reset()
         bridge.expressionTracker.reset()
         bridge.handTracker.reset()
+        bridge.lock.lock()
+        bridge.latestMotion = MotionAnalysisSnapshot()
+        bridge.latestOrchestra.removeAll(keepingCapacity: true)
+        bridge.latestAnchors.removeAll(keepingCapacity: true)
+        bridge.detectedPersonAnchor = nil
+        bridge.previousHandX = nil
+        bridge.lastOrchestraUpdate = 0
+        bridge.lock.unlock()
+        var silentPacket = DSPControlPacket()
+        silentPacket.isMuted = true
+        bridge.dsp.updateControl(silentPacket)
+        motionSnapshot = MotionAnalysisSnapshot()
+        handSnapshot = HandTrackingSnapshot()
+        expressionState = ExpressionState()
+        orchestraVoices = []
+        activeFrequencyHz = 0
+        activeNoteLabel = "—"
+        conductingLabel = ""
 
         #if !targetEnvironment(simulator)
         let wantsFrontFace = (sensorSource == .frontTrueDepth && !isUpsideDownThereminActive) && isTrueDepthSupported
@@ -1682,17 +1745,31 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
                     self.pushTouchFallbackAudio()
                 }
 
-                if self.externalOutput.midiEnabled || self.externalOutput.oscEnabled {
+                if !self.isMuted && (self.externalOutput.midiEnabled || self.externalOutput.oscEnabled) {
                     let frameEnergy = min(1.0, (audioTel.meterLeft + audioTel.meterRight) * 0.65 + m.motionMagnitude * 0.35)
+                    let hand = self.handSnapshot.primaryHand
+                    let handDistance = max(0.06, hand.distanceMeters)
+                    let range = max(0.20, self.thereminRangeMeters)
+                    let closeness = max(0, min(1, (range - handDistance) / (range - 0.06)))
+                    let handDistanceNorm = self.closerRaisesPitch ? closeness : 1 - closeness
+                    let lidarDistanceNorm = max(0, min(1, 1.0 - (m.proximityMeters - 0.25) / 3.55))
+                    let lidarValue = self.lidarTracksDistance
+                        && self.sensorSource == .rearLiDAR
+                        && self.isLiDARSupported
+                        ? lidarDistanceNorm
+                        : m.motionMagnitude
                     self.externalOutput.pushFrame(
                         frequencyHz: freq,
                         energy: frameEnergy,
                         pan: m.motionDirection.x,
                         cutoffNorm: m.motionSmoothness,
                         timbre: m.harmonicComplexity,
+                        mode: self.mode,
                         expr: self.expressionState,
-                        hand: self.handSnapshot.primaryHand,
-                        lidarMotion: m.motionMagnitude,
+                        hand: hand,
+                        hands: self.handSnapshot.hands,
+                        handDistanceNormalized: handDistanceNorm,
+                        lidarMotion: lidarValue,
                         handCount: self.handSnapshot.handCount,
                         twoHandSpread: self.handSnapshot.twoHandSpread,
                         arpeggiatorFrequencyHz: arpFrequency,
@@ -1810,7 +1887,8 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             height: bridge.motionAnalyzer.gridHeight,
             timestamp: frame.timestamp,
             cameraForwardDelta: -camDelta,
-            tinyMovementGain: boost
+            tinyMovementGain: boost,
+            smoothingRetention: cfg.motionSmoothing
         )
 
         let isFrontFace = (cfg.useFrontTrueDepthGlobal && !cfg.isUpsideDown) && bridge.isTrueDepthSupportedFlag
@@ -1827,7 +1905,8 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
                 maxHandCount: cfg.mode == .dualHandTheremin ? 4 : 2,
                 isFrontCamera: isFrontFace,
                 maxRangeMeters: cfg.thereminRangeMeters,
-                holdWhenLost: cfg.holdHandWhenLost
+                holdWhenLost: cfg.holdHandWhenLost,
+                smoothingRetention: cfg.trackingSmoothing
             )
         } else if cfg.mode == .expression && !isFrontFace {
             bridge.expressionTracker.submitRearPersonFrame(

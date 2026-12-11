@@ -15,6 +15,7 @@ final class HandThereminTracker {
     private var slotStates = Array(repeating: TrackedHandState(), count: 4)
     private var slotLastSeen = Array(repeating: TimeInterval(0), count: 4)
     private var lastVisionTimestamp: TimeInterval = 0
+    private var generation: UInt64 = 0
 
     func reset() {
         stateLock.lock()
@@ -23,6 +24,8 @@ final class HandThereminTracker {
         slotStates = Array(repeating: TrackedHandState(), count: 4)
         slotLastSeen = Array(repeating: TimeInterval(0), count: 4)
         lastVisionTimestamp = 0
+        generation &+= 1
+        isProcessingVision = false
     }
 
     func currentSnapshot() -> HandTrackingSnapshot {
@@ -44,7 +47,8 @@ final class HandThereminTracker {
         maxHandCount: Int = 4,
         isFrontCamera: Bool = false,
         maxRangeMeters: Float = 0.36,
-        holdWhenLost: Bool = true
+        holdWhenLost: Bool = true,
+        smoothingRetention: Float = 0.60
     ) {
         stateLock.lock()
         if isProcessingVision {
@@ -52,6 +56,7 @@ final class HandThereminTracker {
             return
         }
         isProcessingVision = true
+        let jobGeneration = generation
         stateLock.unlock()
 
         let requestedCount = max(1, min(4, maxHandCount))
@@ -60,7 +65,9 @@ final class HandThereminTracker {
             guard let self else { return }
             defer {
                 self.stateLock.lock()
-                self.isProcessingVision = false
+                if self.generation == jobGeneration {
+                    self.isProcessingVision = false
+                }
                 self.stateLock.unlock()
             }
 
@@ -133,6 +140,7 @@ final class HandThereminTracker {
 
             self.stateLock.lock()
             defer { self.stateLock.unlock() }
+            guard self.generation == jobGeneration else { return }
 
             let dt = max(1.0 / 60.0, min(0.25, Float(timestamp - self.lastVisionTimestamp)))
             self.lastVisionTimestamp = timestamp
@@ -180,7 +188,12 @@ final class HandThereminTracker {
             for i in 0..<rawHands.count {
                 let slot = assignedSlot[i]
                 guard slot >= 0 && slot < 4 else { continue }
-                var next = self.smoothHand(rawHands[i], previous: &self.slotStates[slot], dt: dt)
+                var next = self.smoothHand(
+                    rawHands[i],
+                    previous: &self.slotStates[slot],
+                    dt: dt,
+                    smoothingRetention: smoothingRetention
+                )
                 next.slotIndex = slot
                 self.slotStates[slot] = next
                 self.slotLastSeen[slot] = timestamp
@@ -478,15 +491,18 @@ final class HandThereminTracker {
     private func smoothHand(
         _ raw: TrackedHandState,
         previous: inout TrackedHandState,
-        dt: Float
+        dt: Float,
+        smoothingRetention: Float
     ) -> TrackedHandState {
         if !previous.detected {
             previous = raw
             return raw
         }
 
-        let posAlpha: Float = 0.44
-        let depthAlpha: Float = 0.38
+        let retention = max(0, min(0.95, smoothingRetention))
+        let alpha = 1 - retention
+        let posAlpha = alpha
+        let depthAlpha = alpha
 
         let smoothedPos = previous.screenPosition * (1 - posAlpha) + raw.screenPosition * posAlpha
         let smoothedDepth = previous.distanceMeters * (1 - depthAlpha) + raw.distanceMeters * depthAlpha
@@ -495,10 +511,10 @@ final class HandThereminTracker {
         let dy = (smoothedPos.y - previous.screenPosition.y) * 1.6
         let dz = (smoothedDepth - previous.distanceMeters)
         let instVel = min(4.0, sqrtf(dx * dx + dy * dy + dz * dz) / dt)
-        let smoothVel = previous.velocity * 0.65 + instVel * 0.35
+        let smoothVel = previous.velocity * retention + instVel * alpha
 
         let instAccel = min(15.0, abs(smoothVel - previous.velocity) / dt)
-        let smoothAccel = previous.acceleration * 0.65 + instAccel * 0.35
+        let smoothAccel = previous.acceleration * retention + instAccel * alpha
 
         let updated = TrackedHandState(
             slotIndex: previous.slotIndex,
@@ -508,9 +524,9 @@ final class HandThereminTracker {
             heightNormalized: max(0, min(1, 1.0 - smoothedPos.y)),
             velocity: smoothVel,
             acceleration: smoothAccel,
-            pinchOpenness: previous.pinchOpenness * 0.5 + raw.pinchOpenness * 0.5,
+            pinchOpenness: previous.pinchOpenness * retention + raw.pinchOpenness * alpha,
             fingerCount: raw.fingerCount,
-            handSize: previous.handSize * 0.65 + raw.handSize * 0.35
+            handSize: previous.handSize * retention + raw.handSize * alpha
         )
         previous = updated
         return updated

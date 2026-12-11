@@ -22,6 +22,7 @@ final class LiDARMotionAnalyzer {
     private var smoothedComplexity: Float = 0.2
     private var previousSpeed: Float = 0
     private var previousCentroid: SIMD2<Float> = SIMD2<Float>(0.5, 0.5)
+    private var smoothedZoneEnergies: [SpatialZone: Float] = [:]
 
     // 128-point FFT ring buffer for detecting periodic waving / pendulum motion
     private let fftSize = 128
@@ -71,6 +72,7 @@ final class LiDARMotionAnalyzer {
         smoothedComplexity = 0.2
         previousSpeed = 0
         previousCentroid = SIMD2<Float>(0.5, 0.5)
+        smoothedZoneEnergies.removeAll()
         signalHistory = [Float](repeating: 0, count: fftSize)
         dtHistory = [Float](repeating: 1.0 / 30.0, count: fftSize)
         historyWriteIndex = 0
@@ -146,7 +148,8 @@ final class LiDARMotionAnalyzer {
         height: Int,
         timestamp: TimeInterval,
         cameraForwardDelta: Float = 0,
-        tinyMovementGain: Float = 1.0
+        tinyMovementGain: Float = 1.0,
+        smoothingRetention: Float = 0.84
     ) -> MotionAnalysisSnapshot {
         lock.lock()
         defer { lock.unlock() }
@@ -169,7 +172,8 @@ final class LiDARMotionAnalyzer {
             heatmapBuffer = [Float](repeating: 0, count: gridWidth * gridHeight)
         }
 
-        let gain = max(1.0, min(6.0, tinyMovementGain))
+        let gain = max(0.35, min(6.0, tinyMovementGain))
+        let retention = max(0.0, min(0.97, smoothingRetention))
         let deadzoneMeters: Float = 0.004 / gain // tiny amplification drops threshold down to ~0.7mm
 
         var sumActiveEnergy: Float = 0
@@ -278,17 +282,17 @@ final class LiDARMotionAnalyzer {
         let accelMag = abs(instantSpeed - previousSpeed) / dt
         previousSpeed = instantSpeed
 
-        smoothedMagnitude = smoothedMagnitude * 0.72 + instantMag * 0.28
-        smoothedSpeed = smoothedSpeed * 0.68 + instantSpeed * 0.32
+        smoothedMagnitude = smoothedMagnitude * retention + instantMag * (1 - retention)
+        smoothedSpeed = smoothedSpeed * retention + instantSpeed * (1 - retention)
 
         let instantSmoothness = 1.0 / (1.0 + accelMag * 0.14)
-        smoothedSmoothness = smoothedSmoothness * 0.78 + instantSmoothness * 0.22
+        smoothedSmoothness = smoothedSmoothness * retention + instantSmoothness * (1 - retention)
 
         let measuredProx = weightedDepthWeight > 0.001
             ? (weightedDepthSum / weightedDepthWeight)
             : minActiveDepth
         let clampedProx = max(0.15, min(4.8, measuredProx))
-        smoothedProximity = smoothedProximity * 0.72 + clampedProx * 0.28
+        smoothedProximity = smoothedProximity * retention + clampedProx * (1 - retention)
 
         let centroid: SIMD2<Float>
         if weightedDepthWeight > 0.001 {
@@ -307,7 +311,7 @@ final class LiDARMotionAnalyzer {
 
         // Harmonic complexity scales from multi-region distributed motion & energy variance
         let complexityInstant = min(1.0, activeFraction * 1.8 + smoothedMagnitude * 0.35)
-        smoothedComplexity = smoothedComplexity * 0.80 + complexityInstant * 0.20
+        smoothedComplexity = smoothedComplexity * retention + complexityInstant * (1 - retention)
 
         // Push signed motion signal into 128-sample ring buffer for FFT periodic note extraction
         let oscSample = (signedDeltaSum / normFactor) * 18.0 + (centroid.x - 0.5) * smoothedMagnitude
@@ -338,8 +342,11 @@ final class LiDARMotionAnalyzer {
             }
             let cen = zoneWeightSum[i] > 0.001 ? (zoneCentroid[i] / zoneWeightSum[i]) : z.normalizedAnchor
             let prox = max(0.15, min(4.5, zoneMinDepth[i]))
+            let previousEnergy = smoothedZoneEnergies[z] ?? rawE
+            let zoneEnergy = previousEnergy * retention + rawE * (1 - retention)
+            smoothedZoneEnergies[z] = zoneEnergy
             zoneMap[z] = ZoneMotionMetrics(
-                energy: rawE,
+                energy: zoneEnergy,
                 proximityMeters: prox,
                 velocity: min(2.5, rawE * (1.2 + smoothedSpeed * 0.5)),
                 verticalCenter: max(0, min(1, 1.0 - cen.y)),

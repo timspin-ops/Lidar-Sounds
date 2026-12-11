@@ -58,7 +58,7 @@ struct AuralisGuideSheet: View {
 
                     guideCard(
                         title: "4. Gesture Mapping (Hands, Fingers & Face)",
-                        subtitle: "In STUDIO → HAND & FACE GESTURE MAPPING, map Distance, Height, Fingers Up (0–5), Hand Size, Mouth, Smile, Brow, or Tilt to Pitch, Filter, Volume, Resonance, Echo, Reverb, Vibrato, Arp Speed, Synth Sound, or Musical Key."
+                        subtitle: "Open Live Mappings on the performance screen. Each source shows its live value and current destination. Tap the MIDI target or green value bar to choose Off, Note, Pitch Bend, or a MIDI CC. On the rear LiDAR, choose distance or movement as the input."
                     ) {
                         Canvas { ctx, size in
                             let cols: [Color] = [.cyan, .mint, .purple, .orange]
@@ -98,7 +98,7 @@ struct AuralisGuideSheet: View {
 
                     guideCard(
                         title: "6. Wireless iPad MIDI & Wi-Fi OSC",
-                        subtitle: "Open LINK → enable CoreMIDI / BLE MIDI → tap 'Connect Synth' (or 'Advertise') to drive GarageBand or AudioKit Synth One on iPad. Standard MIDI is the default; turn on MPE only for an MPE-compatible instrument. Arpeggiator steps are sent as MIDI note events. Wi-Fi OSC streams /auralis/note, /motion & /expr."
+                        subtitle: "Open LINK → enable CoreMIDI / BLE MIDI → connect GarageBand or another MIDI instrument. Standard MIDI is the default; turn on MPE only for an MPE-compatible instrument. Live Mappings sets the MIDI channel, note range and direction. Arpeggiator steps are sent as MIDI note events."
                     ) {
                         Canvas { ctx, size in
                             let l = CGRect(x: size.width * 0.12, y: 24, width: 58, height: 42)
@@ -115,8 +115,8 @@ struct AuralisGuideSheet: View {
                     }
 
                     guideCard(
-                        title: "7. Controller Only",
-                        subtitle: "Enable Controller Only in the connection setup to hide the built-in instrument controls and silence iPhone audio while keeping sensor tracking active. Use the LiDAR and Theremin buttons to switch modes. Live Mappings shows each source, destination, current value, and whether tracking is live or holding its last value."
+                        title: "7. Modes, Stop & Live Mapping",
+                        subtitle: "Choose Front Theremin, Front Expression, Back LiDAR Scan, or Back Body Movement. Stop silences the iPhone synth and sends MIDI all-notes-off; Resume restarts output. Live Mappings shows sensor status and values; tap a green bar or MIDI target to edit its route, channel, note range, and direction."
                     ) {
                         HStack(spacing: 10) {
                             Label("LiDAR", systemImage: "sensor.tag.radiowaves.forward.fill")

@@ -124,6 +124,10 @@ struct ExpressionState: Equatable, Sendable {
     var mouthOpenAmount: Float = 0
     var browRaiseAmount: Float = 0
     var eyeOpenness: Float = 1
+    var leftEyeOpenness: Float = 1
+    var rightEyeOpenness: Float = 1
+    var leftBrowRaise: Float = 0
+    var rightBrowRaise: Float = 0
     var eyesTracked: Bool = false
     var headTilt: Float = 0
     var distanceMeters: Float = 0.55

@@ -5,6 +5,9 @@ import Network
 import SwiftUI
 
 enum MIDICCTarget: Int, CaseIterable, Identifiable, Sendable {
+    case noteAndModWheel = -4
+    case note = -3
+    case pitchBend = -2
     case off = -1
     case modWheel = 1
     case volume = 7
@@ -20,6 +23,9 @@ enum MIDICCTarget: Int, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
+        case .noteAndModWheel: return "MIDI Note + CC 1"
+        case .note: return "MIDI Note"
+        case .pitchBend: return "Pitch Bend"
         case .off: return "Off"
         case .modWheel: return "CC 1 · Mod Wheel"
         case .volume: return "CC 7 · Volume"
@@ -35,15 +41,23 @@ enum MIDICCTarget: Int, CaseIterable, Identifiable, Sendable {
 }
 
 struct ExternalMIDIMapping: Equatable, Sendable {
+    var handDistanceCC: MIDICCTarget = .pitchBend
     var handHeightCC: MIDICCTarget = .expression
+    var leftHandCC: MIDICCTarget = .off
+    var rightHandCC: MIDICCTarget = .off
     var fingersCC: MIDICCTarget = .cutoff
     var handSizeCC: MIDICCTarget = .resonance
     var twoHandSpreadCC: MIDICCTarget = .cutoff
     var mouthOpenCC: MIDICCTarget = .cutoff
     var smileCC: MIDICCTarget = .reverb
     var browCC: MIDICCTarget = .echo
+    var leftBrowCC: MIDICCTarget = .off
+    var rightBrowCC: MIDICCTarget = .off
+    var headTiltCC: MIDICCTarget = .off
     var eyeOpennessCC: MIDICCTarget = .off
-    var lidarMotionCC: MIDICCTarget = .modWheel
+    var leftEyeCC: MIDICCTarget = .off
+    var rightEyeCC: MIDICCTarget = .off
+    var lidarMotionCC: MIDICCTarget = .noteAndModWheel
 }
 
 /// Streams real-time performance telemetry from Auralis to CoreMIDI / Bluetooth MIDI
@@ -85,17 +99,41 @@ final class ExternalOutputBridge: ObservableObject {
     @Published var midiDestinationCount: Int = 0
     @Published var oscStatus: String = "Idle"
     @Published var mapping = ExternalMIDIMapping()
+    @Published var midiChannel = 1 {
+        didSet {
+            midiChannel = max(1, min(16, midiChannel))
+            allNotesOff()
+        }
+    }
+    @Published var midiNoteLow = 36 {
+        didSet {
+            midiNoteLow = max(0, min(127, midiNoteLow))
+        }
+    }
+    @Published var midiNoteHigh = 96 {
+        didSet {
+            midiNoteHigh = max(0, min(127, midiNoteHigh))
+            if midiEnabled { sendStandardPitchBendRange() }
+        }
+    }
+    @Published var midiNotesAscending = true
+    @Published var midiSmoothing: Float = 0.72
 
     // CoreMIDI handles
     private var midiClient: MIDIClientRef = 0
     private var outputPort: MIDIPortRef = 0
     private var activeNote: UInt8?
     private var activeChannel: UInt8 = 0
-    private var lastCCValues: [UInt8: UInt8] = [:]
+    private var lastCCValues: [UInt16: UInt8] = [:]
     private var lastPressure: UInt8 = 255
     private var lastBend: Int = 8192
     private var lastBendChannel: UInt8?
     private var lastArpeggiatorStepID: UInt32?
+    private var configuredBendChannel: UInt8?
+    private var configuredBendRange: UInt8?
+    private var activeMappedNotes: [String: UInt8] = [:]
+    private var mappedNoteReferenceCounts: [UInt8: Int] = [:]
+    private var smoothedMappingValues: [String: Float] = [:]
 
     // Wi-Fi UDP OSC connection
     private var oscConnection: NWConnection?
@@ -130,19 +168,25 @@ final class ExternalOutputBridge: ObservableObject {
     }
 
     private func sendMPEConfiguration() {
-        // MPE Lower Zone: Master Ch 1 (0xB0), RPN 0x0006, 7 member channels
-        sendMIDI([0xB0, 101, 0])
-        sendMIDI([0xB0, 100, 6])
-        sendMIDI([0xB0, 6, 7])
+        let channel = midiChannelByte
+        sendMIDI([0xB0 | channel, 101, 0])
+        sendMIDI([0xB0 | channel, 100, 6])
+        sendMIDI([0xB0 | channel, 6, 7])
     }
 
     private func sendStandardPitchBendRange() {
-        let channel: UInt8 = 0
+        let channel = midiChannelByte
+        let range = midiNoteRange
+        let center = (range.lowerBound + range.upperBound) / 2
+        let bendRange = UInt8(max(1, min(64, max(center - range.lowerBound, range.upperBound - center))))
+        guard configuredBendChannel != channel || configuredBendRange != bendRange else { return }
         sendMIDI([0xB0 | channel, 101, 0])
         sendMIDI([0xB0 | channel, 100, 0])
-        sendMIDI([0xB0 | channel, 6, 48])
+        sendMIDI([0xB0 | channel, 6, bendRange])
         sendMIDI([0xB0 | channel, 101, 127])
         sendMIDI([0xB0 | channel, 100, 127])
+        configuredBendChannel = channel
+        configuredBendRange = bendRange
     }
 
     private func sendMIDI(_ bytes: [UInt8]) {
@@ -174,12 +218,18 @@ final class ExternalOutputBridge: ObservableObject {
             sendMIDI([0x80 | activeChannel, note, 0])
             activeNote = nil
         }
-        for ch: UInt8 in 0..<8 {
+        activeMappedNotes.removeAll()
+        mappedNoteReferenceCounts.removeAll()
+        for ch: UInt8 in 0..<16 {
+            sendMIDI([0xE0 | ch, 0, 64])
+            sendMIDI([0xB0 | ch, 120, 0])
             sendMIDI([0xB0 | ch, 123, 0])
         }
         lastArpeggiatorStepID = nil
         lastBendChannel = nil
         lastBend = 8192
+        smoothedMappingValues.removeAll()
+        lastCCValues.removeAll()
     }
 
     // MARK: - Wi-Fi OSC (UDP)
@@ -244,7 +294,7 @@ final class ExternalOutputBridge: ObservableObject {
         if !midiEnabled { midiEnabled = true }
         ensureMIDISetup()
         refreshDestinations()
-        let ch: UInt8 = mpeEnabled ? 1 : 0
+        let ch = midiChannelByte
         sendMIDI([0x90 | ch, 60, 100])
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             self?.sendMIDI([0x80 | ch, 60, 0])
@@ -254,22 +304,120 @@ final class ExternalOutputBridge: ObservableObject {
         }
     }
 
-    func sendLearnPulse(cc: MIDICCTarget) {
-        guard cc != .off else { return }
-        if !midiEnabled { midiEnabled = true }
-        ensureMIDISetup()
-        let ch: UInt8 = mpeEnabled ? 1 : 0
-        sendMIDI([0xB0 | ch, UInt8(cc.rawValue), 96])
-    }
-
     private func sendMappedCC(_ target: MIDICCTarget, normValue: Float, channel: UInt8) {
-        guard target != .off else { return }
+        guard target.rawValue >= 0 else { return }
         let ccNum = UInt8(target.rawValue)
         let val = UInt8(max(0, min(127, Int(max(0, min(1, normValue)) * 127.0))))
-        let prev = Int(lastCCValues[ccNum] ?? 255)
+        let cacheKey = UInt16(ccNum) | (UInt16(channel) << 7)
+        let prev = Int(lastCCValues[cacheKey] ?? 255)
         if abs(Int(val) - prev) >= 2 {
-            lastCCValues[ccNum] = val
+            lastCCValues[cacheKey] = val
             sendMIDI([0xB0 | channel, ccNum, val])
+        }
+    }
+
+    private var midiChannelByte: UInt8 {
+        UInt8(max(0, min(15, midiChannel - 1)))
+    }
+
+    private var midiNoteRange: ClosedRange<Int> {
+        let low = max(0, min(127, midiNoteLow))
+        let high = max(low, min(127, midiNoteHigh))
+        return low...high
+    }
+
+    nonisolated static func mappedMIDINote(value: Float, low: Int, high: Int, ascending: Bool) -> UInt8 {
+        let lower = max(0, min(127, low))
+        let upper = max(lower, min(127, high))
+        let normalized = max(0, min(1, value))
+        let directed = ascending ? normalized : 1 - normalized
+        return UInt8(lower + Int((Float(upper - lower) * directed).rounded()))
+    }
+
+    private func smoothedValue(_ source: String, value: Float) -> Float {
+        let value = max(0, min(1, value))
+        guard let previous = smoothedMappingValues[source] else {
+            smoothedMappingValues[source] = value
+            return value
+        }
+        let retention = max(0, min(0.95, midiSmoothing))
+        let smoothed = previous * retention + value * (1 - retention)
+        smoothedMappingValues[source] = smoothed
+        return smoothed
+    }
+
+    private func sendMappedPitchBend(_ value: Float, channel: UInt8) {
+        let range = midiNoteRange
+        let center = Float((range.lowerBound + range.upperBound) / 2)
+        let bendRange = Float(max(1, max((range.upperBound + range.lowerBound) / 2 - range.lowerBound,
+                                        range.upperBound - (range.upperBound + range.lowerBound) / 2)))
+        let targetNote = center + (max(0, min(1, value)) * 2 - 1) * bendRange
+        let bendNorm = max(-1, min(1, (targetNote - center) / bendRange))
+        let bend14 = max(0, min(16383, Int(8192 + bendNorm * 8191)))
+        if lastBendChannel != channel || abs(bend14 - lastBend) >= 24 {
+            lastBend = bend14
+            lastBendChannel = channel
+            sendMIDI([0xE0 | channel, UInt8(bend14 & 0x7F), UInt8((bend14 >> 7) & 0x7F)])
+        }
+    }
+
+    private func sendMappedNote(_ source: String, value: Float, active: Bool, channel: UInt8) {
+        let oldNote = activeMappedNotes[source]
+        let note = Self.mappedMIDINote(
+            value: value,
+            low: midiNoteLow,
+            high: midiNoteHigh,
+            ascending: midiNotesAscending
+        )
+        let newNote = active ? note : nil
+        guard oldNote != newNote else { return }
+
+        if let oldNote {
+            let remaining = (mappedNoteReferenceCounts[oldNote] ?? 1) - 1
+            if remaining <= 0 {
+                mappedNoteReferenceCounts.removeValue(forKey: oldNote)
+                sendMIDI([0x80 | channel, oldNote, 0])
+            } else {
+                mappedNoteReferenceCounts[oldNote] = remaining
+            }
+            activeMappedNotes.removeValue(forKey: source)
+        }
+
+        if let newNote {
+            let count = mappedNoteReferenceCounts[newNote, default: 0]
+            mappedNoteReferenceCounts[newNote] = count + 1
+            if count == 0 {
+                sendMIDI([0x90 | channel, newNote, 92])
+            }
+            activeMappedNotes[source] = newNote
+        }
+    }
+
+    private func dispatchMapping(
+        _ source: String,
+        target: MIDICCTarget,
+        value: Float,
+        active: Bool,
+        channel: UInt8
+    ) {
+        guard active else {
+            sendMappedNote(source, value: 0, active: false, channel: channel)
+            return
+        }
+
+        let smoothed = smoothedValue(source, value: value)
+        if target == .note || target == .noteAndModWheel {
+            sendMappedNote(source, value: smoothed, active: true, channel: channel)
+            if target == .noteAndModWheel {
+                sendMappedCC(.modWheel, normValue: smoothed, channel: channel)
+            }
+        } else {
+            sendMappedNote(source, value: 0, active: false, channel: channel)
+            if target == .pitchBend {
+                sendMappedPitchBend(smoothed, channel: channel)
+            } else {
+                sendMappedCC(target, normValue: smoothed, channel: channel)
+            }
         }
     }
 
@@ -281,8 +429,11 @@ final class ExternalOutputBridge: ObservableObject {
         pan: Float,
         cutoffNorm: Float,
         timbre: Float,
+        mode: SoundscapeMode = .motionSonification,
         expr: ExpressionState,
         hand: TrackedHandState? = nil,
+        hands: [TrackedHandState] = [],
+        handDistanceNormalized: Float = 0,
         lidarMotion: Float = 0,
         handCount: Int = 0,
         twoHandSpread: Float = 0,
@@ -292,20 +443,27 @@ final class ExternalOutputBridge: ObservableObject {
     ) {
         let clampedEnergy = max(0, min(1, energy))
         let outputFrequencyHz = arpeggiatorFrequencyHz ?? frequencyHz
+        let noteRange = midiNoteRange
+        let rangeCenter = (noteRange.lowerBound + noteRange.upperBound) / 2
+        let bendRange = Float(max(1, max(rangeCenter - noteRange.lowerBound, noteRange.upperBound - rangeCenter)))
         let frequencyMIDI: Float = outputFrequencyHz > 16
-            ? max(24, min(108, 69.0 + 12.0 * log2f(outputFrequencyHz / 440.0)))
+            ? max(Float(noteRange.lowerBound), min(Float(noteRange.upperBound), 69.0 + 12.0 * log2f(outputFrequencyHz / 440.0)))
             : 60.0
         let midiFloat = frequencyMIDI
-        let targetNote = UInt8(roundf(continuousPitch && arpeggiatorStepID == nil ? 66.0 : frequencyMIDI))
+        let targetNote = UInt8(continuousPitch && arpeggiatorStepID == nil
+                              ? rangeCenter
+                              : max(0, min(127, Int(roundf(frequencyMIDI)))))
         let forcedNote = continuousPitch || arpeggiatorStepID != nil
         let midiEnergy = forcedNote && outputFrequencyHz > 16 ? max(clampedEnergy, 0.24) : clampedEnergy
 
         if midiEnabled {
-            let ch: UInt8 = mpeEnabled ? 1 : 0
-            if outputFrequencyHz > 16 && (midiEnergy > 0.06 || forcedNote) {
+            if !mpeEnabled { sendStandardPitchBendRange() }
+            let ch = midiChannelByte
+            let continuousBend = continuousPitch && mapping.handDistanceCC == .pitchBend && arpeggiatorStepID == nil
+            let routeBaseFrequency = arpeggiatorStepID != nil || continuousBend
+            if routeBaseFrequency && outputFrequencyHz > 16 && (midiEnergy > 0.06 || forcedNote) {
                 let newArpeggiatorStep = arpeggiatorStepID.map { $0 != lastArpeggiatorStepID } ?? false
-                let keepContinuousNote = continuousPitch && arpeggiatorStepID == nil
-                if activeNote == nil || activeChannel != ch || newArpeggiatorStep || (!keepContinuousNote && activeNote != targetNote) {
+                if activeNote == nil || activeChannel != ch || newArpeggiatorStep || activeNote != targetNote {
                     if let prev = activeNote {
                         sendMIDI([0x80 | activeChannel, prev, 0])
                     }
@@ -316,9 +474,7 @@ final class ExternalOutputBridge: ObservableObject {
                 }
                 lastArpeggiatorStepID = arpeggiatorStepID
 
-                // Use a wide configured bend range for continuous theremin control.
                 let semiDelta = midiFloat - Float(targetNote)
-                let bendRange: Float = 48.0
                 let bendNorm = max(-1, min(1, semiDelta / bendRange))
                 let bend14 = max(0, min(16383, Int(8192 + bendNorm * 8191)))
                 if lastBendChannel != ch || abs(bend14 - lastBend) >= 24 {
@@ -340,23 +496,77 @@ final class ExternalOutputBridge: ObservableObject {
                 lastArpeggiatorStepID = nil
             }
 
-            if let hand, hand.detected {
-                sendMappedCC(mapping.handHeightCC, normValue: hand.heightNormalized, channel: ch)
-                sendMappedCC(mapping.fingersCC, normValue: Float(hand.fingerCount) / 5.0, channel: ch)
-                sendMappedCC(mapping.handSizeCC, normValue: hand.handSize, channel: ch)
-            }
-            if handCount >= 2 {
-                sendMappedCC(mapping.twoHandSpreadCC, normValue: twoHandSpread, channel: ch)
-            }
-            if expr.detected {
-                sendMappedCC(mapping.mouthOpenCC, normValue: expr.mouthOpenAmount, channel: ch)
-                sendMappedCC(mapping.smileCC, normValue: expr.smileAmount, channel: ch)
-                sendMappedCC(mapping.browCC, normValue: expr.browRaiseAmount, channel: ch)
-                if expr.eyesTracked {
-                    sendMappedCC(mapping.eyeOpennessCC, normValue: expr.eyeOpenness, channel: ch)
-                }
-            }
-            sendMappedCC(mapping.lidarMotionCC, normValue: max(lidarMotion, timbre * 0.5), channel: ch)
+            dispatchMapping("hand-distance", target: mapping.handDistanceCC,
+                            value: handDistanceNormalized,
+                            active: hand?.detected == true && !(continuousBend || arpeggiatorStepID != nil),
+                            channel: ch)
+            dispatchMapping("hand-height", target: mapping.handHeightCC,
+                            value: hand?.heightNormalized ?? 0,
+                            active: hand?.detected == true,
+                            channel: ch)
+            let leftHand = hands.filter { $0.detected && $0.screenPosition.x < 0.5 }.min { $0.screenPosition.x < $1.screenPosition.x }
+            let rightHand = hands.filter { $0.detected && $0.screenPosition.x >= 0.5 }.max { $0.screenPosition.x < $1.screenPosition.x }
+            dispatchMapping("hand-left", target: mapping.leftHandCC,
+                            value: leftHand?.heightNormalized ?? 0,
+                            active: leftHand != nil,
+                            channel: ch)
+            dispatchMapping("hand-right", target: mapping.rightHandCC,
+                            value: rightHand?.heightNormalized ?? 0,
+                            active: rightHand != nil,
+                            channel: ch)
+            dispatchMapping("fingers", target: mapping.fingersCC,
+                            value: Float(hand?.fingerCount ?? 0) / 5,
+                            active: hand?.detected == true,
+                            channel: ch)
+            dispatchMapping("hand-size", target: mapping.handSizeCC,
+                            value: hand?.handSize ?? 0,
+                            active: hand?.detected == true,
+                            channel: ch)
+            dispatchMapping("hand-spread", target: mapping.twoHandSpreadCC,
+                            value: twoHandSpread,
+                            active: handCount >= 2,
+                            channel: ch)
+            dispatchMapping("mouth", target: mapping.mouthOpenCC,
+                            value: expr.mouthOpenAmount,
+                            active: expr.detected,
+                            channel: ch)
+            dispatchMapping("brow-left", target: mapping.leftBrowCC,
+                            value: expr.leftBrowRaise,
+                            active: expr.detected,
+                            channel: ch)
+            dispatchMapping("brow-right", target: mapping.rightBrowCC,
+                            value: expr.rightBrowRaise,
+                            active: expr.detected,
+                            channel: ch)
+            dispatchMapping("head-tilt", target: mapping.headTiltCC,
+                            value: 0.5 + 0.5 * expr.headTilt,
+                            active: expr.detected,
+                            channel: ch)
+            dispatchMapping("smile", target: mapping.smileCC,
+                            value: expr.smileAmount,
+                            active: expr.detected,
+                            channel: ch)
+            dispatchMapping("brow", target: mapping.browCC,
+                            value: expr.browRaiseAmount,
+                            active: expr.detected,
+                            channel: ch)
+            dispatchMapping("eyes", target: mapping.eyeOpennessCC,
+                            value: expr.eyeOpenness,
+                            active: expr.detected && expr.eyesTracked,
+                            channel: ch)
+            dispatchMapping("eye-left", target: mapping.leftEyeCC,
+                            value: expr.leftEyeOpenness,
+                            active: expr.detected && expr.eyesTracked,
+                            channel: ch)
+            dispatchMapping("eye-right", target: mapping.rightEyeCC,
+                            value: expr.rightEyeOpenness,
+                            active: expr.detected && expr.eyesTracked,
+                            channel: ch)
+            let lidarActive = lidarMotion > 0.02 && mode != .theremin && mode != .dualHandTheremin
+            dispatchMapping("lidar-motion", target: mapping.lidarMotionCC,
+                            value: lidarMotion,
+                            active: lidarActive,
+                            channel: ch)
         }
 
         if oscEnabled {
