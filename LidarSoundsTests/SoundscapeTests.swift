@@ -23,6 +23,33 @@ final class SoundscapeTests: XCTestCase {
         )
     }
 
+    func testMIDINoteHysteresisAndPitchBendEncoding() {
+        XCTAssertEqual(
+            ExternalOutputBridge.stableMIDINote(
+                value: (60.55 - 48) / 24,
+                low: 48,
+                high: 72,
+                ascending: true,
+                previous: 60
+            ),
+            60,
+            "Small movement across a semitone boundary should not retrigger a note"
+        )
+        XCTAssertEqual(
+            ExternalOutputBridge.stableMIDINote(
+                value: (61.20 - 48) / 24,
+                low: 48,
+                high: 72,
+                ascending: true,
+                previous: 60
+            ),
+            61
+        )
+        XCTAssertEqual(ExternalOutputBridge.pitchBendBytes(value: 0, channel: 2), [0xE2, 0, 0])
+        XCTAssertEqual(ExternalOutputBridge.pitchBendBytes(value: 0.5, channel: 2), [0xE2, 0, 64])
+        XCTAssertEqual(ExternalOutputBridge.pitchBendBytes(value: 1, channel: 2), [0xE2, 127, 127])
+    }
+
     func testExponentialPitchMappingAndScaleQuantization() {
         let low = MusicalPitchMapper.exponentialFrequency(normalized: 0.0, minHz: 110.0, octaves: 3.0)
         let mid = MusicalPitchMapper.exponentialFrequency(normalized: 0.5, minHz: 110.0, octaves: 3.0)
@@ -152,6 +179,49 @@ final class SoundscapeTests: XCTestCase {
             let rms = sqrtf(sumSq / Float(frameCount * 2))
             XCTAssertGreaterThan(rms, 0.004, "Engine \(engineType.rawValue) produced near-silent audio (rms=\(rms))")
         }
+    }
+
+    func testFourVoiceMixKeepsHeadroomAndAddsAudibleEnergy() {
+        func renderMetrics(voiceCount: Int) -> (peak: Float, rms: Float) {
+            let dsp = MultiVoiceSoundscapeDSP(sampleRate: 44100.0)
+            var packet = DSPControlPacket()
+            packet.bypassEffectsForRawMode = true
+            packet.masterGain = 0.85
+
+            for index in 0..<voiceCount {
+                var voice = VoiceControlTarget()
+                voice.active = true
+                voice.engine = .analogSynth
+                voice.frequencyHz = 220
+                voice.gain = 0.75
+                voice.cutoffHz = 3600
+                voice.impulseID = 1
+                packet[index] = voice
+            }
+
+            let frameCount = 4096
+            var left = [Float](repeating: 0, count: frameCount)
+            var right = [Float](repeating: 0, count: frameCount)
+            dsp.updateControl(packet)
+            left.withUnsafeMutableBufferPointer { leftBuffer in
+                right.withUnsafeMutableBufferPointer { rightBuffer in
+                    dsp.render(frameCount: frameCount, left: leftBuffer.baseAddress!, right: rightBuffer.baseAddress!)
+                }
+            }
+
+            var peak: Float = 0
+            var sumSquares: Float = 0
+            for index in 0..<frameCount {
+                peak = max(peak, max(abs(left[index]), abs(right[index])))
+                sumSquares += left[index] * left[index] + right[index] * right[index]
+            }
+            return (peak, sqrtf(sumSquares / Float(frameCount * 2)))
+        }
+
+        let solo = renderMetrics(voiceCount: 1)
+        let layered = renderMetrics(voiceCount: 4)
+        XCTAssertLessThan(layered.peak, 0.99)
+        XCTAssertGreaterThan(layered.rms, solo.rms * 1.3)
     }
 
     func testAllTenAudioEffectsWithMotionModulationStayBounded() {
@@ -341,7 +411,8 @@ final class SoundscapeTests: XCTestCase {
 
         var cfg = SoundscapeMappingBuilder.ConfigSnapshot()
         cfg.mode = .dualHandTheremin
-        cfg.thereminRangeMeters = 0.34 // ~1.1 ft max range
+        cfg.thereminNearMeters = 0.06
+        cfg.thereminFarMeters = 0.34 // ~1.1 ft max range
         cfg.autoEvolveHarmony = false
         cfg.scale = .chromatic
         cfg.pitchQuantizeAmount = 0.0
@@ -371,7 +442,6 @@ final class SoundscapeTests: XCTestCase {
         config.mode = .theremin
         config.autoEvolveHarmony = false
         config.scale = .chromatic
-        config.pitchQuantizeAmount = 0
 
         func frequency(at distance: Float, closerRaisesPitch: Bool) -> Float {
             config.closerRaisesPitch = closerRaisesPitch
@@ -411,7 +481,59 @@ final class SoundscapeTests: XCTestCase {
             impulseID: 1
         )
         XCTAssertFalse(oneHandOutput.packet.voice1.active, "Single-hand Theremin should start with one tone")
+        XCTAssertFalse(oneHandOutput.packet.voice2.active)
+        XCTAssertFalse(oneHandOutput.packet.voice3.active)
         XCTAssertEqual(oneHandOutput.packet.voice0.resonance, config.thereminResonance, accuracy: 0.001)
+
+        let twoHandOutput = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: HandTrackingSnapshot(
+                primaryHand: TrackedHandState(detected: true, distanceMeters: 0.20, heightNormalized: 0.65),
+                secondaryHand: TrackedHandState(detected: true, distanceMeters: 0.35, heightNormalized: 0.25),
+                handCount: 2
+            ),
+            orchestraVoices: [],
+            impulseID: 2
+        )
+        XCTAssertEqual(twoHandOutput.activeFrequencyHz, oneHandOutput.activeFrequencyHz, accuracy: 0.01)
+        XCTAssertEqual(
+            twoHandOutput.packet.voice0.gain,
+            0.25 * 0.92 * SynthVoiceConfig.defaultVoices[0].volume,
+            accuracy: 0.01
+        )
+    }
+
+    func testThereminSupportsFourVoicesAndPerVoiceArpeggiation() {
+        var config = SoundscapeMappingBuilder.ConfigSnapshot()
+        config.mode = .theremin
+        config.autoEvolveHarmony = false
+        config.synthVoices = SynthVoiceConfig.defaultVoices.map { voice in
+            var voice = voice
+            voice.enabled = true
+            voice.arpeggiatorEnabled = voice.id == 2
+            return voice
+        }
+        let hands = HandTrackingSnapshot(
+            primaryHand: TrackedHandState(detected: true, distanceMeters: 0.24, heightNormalized: 0.7),
+            handCount: 1
+        )
+
+        let output = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: hands,
+            orchestraVoices: [],
+            sessionElapsed: 0.2,
+            impulseID: 1
+        )
+
+        XCTAssertTrue(output.packet.voice0.active)
+        XCTAssertTrue(output.packet.voice1.active)
+        XCTAssertTrue(output.packet.voice2.active)
+        XCTAssertTrue(output.packet.voice3.active)
+        XCTAssertNotNil(output.arpeggiatorFrequencyHz)
+        XCTAssertNotNil(output.arpeggiatorStepID)
     }
 
     func testExpressionModeSmileMajorFrownMinorAndMouthFilter() {
@@ -483,7 +605,8 @@ final class SoundscapeTests: XCTestCase {
         cfg.mode = .dualHandTheremin
         cfg.useFrontTrueDepthForHands = true
         cfg.autoEvolveHarmony = true
-        cfg.thereminRangeMeters = 0.36
+        cfg.thereminNearMeters = 0.06
+        cfg.thereminFarMeters = 0.36
 
         let fourHands: [TrackedHandState] = [
             TrackedHandState(slotIndex: 0, detected: true, screenPosition: SIMD2<Float>(0.12, 0.70), distanceMeters: 0.30, heightNormalized: 0.30, velocity: 0.3, acceleration: 1.0, pinchOpenness: 0.4),

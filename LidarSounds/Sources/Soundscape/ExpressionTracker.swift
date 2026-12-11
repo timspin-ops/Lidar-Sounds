@@ -12,6 +12,7 @@ final class ExpressionTracker: @unchecked Sendable {
 
     private var state = ExpressionState()
     private var calibration = FaceCalibrationConfig()
+    private var latestRawValues: [ExpressionControl: Float] = [:]
     private var latestRawMouth: Float = 0
     private var latestRawSmile: Float = 0
     private var latestRawBrow: Float = 0
@@ -21,6 +22,7 @@ final class ExpressionTracker: @unchecked Sendable {
     private var previousTimestamp: TimeInterval = 0
     private var generation: UInt64 = 0
     private var smoothingRetention: Float = 0.72
+    private var lastRearSubmissionTimestamp: TimeInterval = 0
 
     func setCalibration(_ cal: FaceCalibrationConfig) {
         lock.lock()
@@ -68,14 +70,31 @@ final class ExpressionTracker: @unchecked Sendable {
         latestRawSmile = 0
         latestRawBrow = 0
         latestRawTilt = 0
+        latestRawValues.removeAll()
         generation &+= 1
         isProcessingRear = false
+        lastRearSubmissionTimestamp = 0
     }
 
     func currentState() -> ExpressionState {
         lock.lock()
         defer { lock.unlock() }
         return state
+    }
+
+    func captureCalibration(_ control: ExpressionControl, atActive: Bool) -> FaceCalibrationConfig? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let raw = latestRawValues[control] else { return nil }
+        var range = calibration.ranges[control] ?? control.defaultRange
+        if atActive {
+            range.active = raw
+        } else {
+            range.neutral = raw
+        }
+        guard abs(range.active - range.neutral) >= 0.04 else { return nil }
+        calibration.ranges[control] = range
+        return calibration
     }
 
     #if !targetEnvironment(simulator)
@@ -124,44 +143,65 @@ final class ExpressionTracker: @unchecked Sendable {
         latestRawTilt = rawTilt
 
         let cal = calibration
-        func scaleCal(_ raw: Float, neutral: Float, peak: Float) -> Float {
-            let span = max(0.12, peak - neutral)
-            let norm = max(0.0, min(1.0, ((raw - neutral) / span) * cal.sensitivity))
-            return powf(norm, 0.72)
-        }
-
-        let rawSmile = scaleCal(rawSmileBase, neutral: cal.neutralSmile, peak: cal.maxSmile)
-        let rawMouth = scaleCal(rawMouthBase, neutral: cal.neutralMouth, peak: cal.maxMouth)
-        let rawBrow = scaleCal(rawBrowBase, neutral: cal.neutralBrow, peak: cal.maxBrow)
-        let rawBrowL = scaleCal(rawBrowLeft, neutral: cal.neutralBrow, peak: cal.maxBrow)
-        let rawBrowR = scaleCal(rawBrowRight, neutral: cal.neutralBrow, peak: cal.maxBrow)
-        let rollTilt = max(-1.0, min(1.0, (rawTilt - cal.neutralTilt) * min(1.6, max(0.8, cal.sensitivity * 0.65))))
+        latestRawValues = [
+            .smile: rawSmileBase,
+            .frown: rawFrown,
+            .mouth: rawMouthBase,
+            .leftBrow: rawBrowLeft,
+            .rightBrow: rawBrowRight,
+            .leftEye: eyeOpenLeft,
+            .rightEye: eyeOpenRight,
+            .headTiltLeft: max(0, -rawTilt),
+            .headTiltRight: max(0, rawTilt)
+        ]
+        let rawSmile = cal.normalized(rawSmileBase, for: .smile)
+        let rawFrownNorm = cal.normalized(rawFrown, for: .frown)
+        let rawMouth = cal.normalized(rawMouthBase, for: .mouth)
+        let rawBrow = 0.5 * (
+            cal.normalized(rawBrowLeft, for: .leftBrow)
+            + cal.normalized(rawBrowRight, for: .rightBrow)
+        )
+        let rawBrowL = cal.normalized(rawBrowLeft, for: .leftBrow)
+        let rawBrowR = cal.normalized(rawBrowRight, for: .rightBrow)
+        let eyeL = cal.normalized(eyeOpenLeft, for: .leftEye)
+        let eyeR = cal.normalized(eyeOpenRight, for: .rightEye)
+        let rollTilt = max(
+            -1.0,
+            min(
+                1.0,
+                cal.normalized(max(0, rawTilt), for: .headTiltRight)
+                    - cal.normalized(max(0, -rawTilt), for: .headTiltLeft)
+            )
+        )
 
         let a = 1 - smoothingRetention
         let s = state.detected ? (state.smileAmount * (1 - a) + rawSmile * a) : rawSmile
-        let f = state.detected ? (state.frownAmount * (1 - a) + rawFrown * a) : rawFrown
+        let f = state.detected ? (state.frownAmount * (1 - a) + rawFrownNorm * a) : rawFrownNorm
         let m = state.detected ? (state.mouthOpenAmount * (1 - a) + rawMouth * a) : rawMouth
         let b = state.detected ? (state.browRaiseAmount * (1 - a) + rawBrow * a) : rawBrow
         let bL = state.detected ? (state.leftBrowRaise * (1 - a) + rawBrowL * a) : rawBrowL
         let bR = state.detected ? (state.rightBrowRaise * (1 - a) + rawBrowR * a) : rawBrowR
-        let eyeL = state.detected ? (state.leftEyeOpenness * (1 - a) + eyeOpenLeft * a) : eyeOpenLeft
-        let eyeR = state.detected ? (state.rightEyeOpenness * (1 - a) + eyeOpenRight * a) : eyeOpenRight
-        let eyes = state.detected ? (state.eyeOpenness * (1 - a) + eyeOpen * a) : eyeOpen
+        let smoothEyeL = state.detected ? (state.leftEyeOpenness * (1 - a) + eyeL * a) : eyeL
+        let smoothEyeR = state.detected ? (state.rightEyeOpenness * (1 - a) + eyeR * a) : eyeR
+        let eyes = state.detected ? (state.eyeOpenness * (1 - a) + 0.5 * (eyeL + eyeR) * a) : 0.5 * (eyeL + eyeR)
         let t = state.detected ? (state.headTilt * (1 - a) + rollTilt * a) : rollTilt
         let d = state.detected ? (state.distanceMeters * (1 - a) + dist * a) : dist
 
         state = ExpressionState(
             detected: faceAnchor.isTracked,
+            faceTracked: faceAnchor.isTracked,
             source: .frontTrueDepth,
             smileAmount: s,
             frownAmount: f,
             mouthOpenAmount: m,
             browRaiseAmount: b,
             eyeOpenness: max(0, min(1, eyes)),
-            leftEyeOpenness: max(0, min(1, eyeL)),
-            rightEyeOpenness: max(0, min(1, eyeR)),
+            leftEyeOpenness: max(0, min(1, smoothEyeL)),
+            rightEyeOpenness: max(0, min(1, smoothEyeR)),
             leftBrowRaise: bL,
             rightBrowRaise: bR,
+            leftBrowTracked: faceAnchor.isTracked,
+            rightBrowTracked: faceAnchor.isTracked,
             eyesTracked: faceAnchor.isTracked,
             headTilt: t,
             distanceMeters: d,
@@ -178,14 +218,17 @@ final class ExpressionTracker: @unchecked Sendable {
     func submitRearPersonFrame(
         pixelBuffer: CVPixelBuffer,
         depthBuffer: CVPixelBuffer?,
-        timestamp: TimeInterval
+        timestamp: TimeInterval,
+        trackAllExpressions: Bool = true,
+        selectedControl: ExpressionControl = .smile
     ) {
         lock.lock()
-        if isProcessingRear {
+        if isProcessingRear || (lastRearSubmissionTimestamp > 0 && timestamp - lastRearSubmissionTimestamp < 0.10) {
             lock.unlock()
             return
         }
         isProcessingRear = true
+        lastRearSubmissionTimestamp = timestamp
         let jobGeneration = generation
         lock.unlock()
 
@@ -201,14 +244,23 @@ final class ExpressionTracker: @unchecked Sendable {
 
             let bodyReq = VNDetectHumanBodyPoseRequest()
             let faceReq = VNDetectFaceLandmarksRequest()
+            var requests: [VNRequest] = []
+            if trackAllExpressions || selectedControl.isBodyControl {
+                requests.append(bodyReq)
+            }
+            if trackAllExpressions || !selectedControl.isBodyControl {
+                requests.append(faceReq)
+            }
             let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .right, options: [:])
             do {
-                try handler.perform([bodyReq, faceReq])
+                try handler.perform(requests)
             } catch {
                 return
             }
 
             var detected = false
+            var bodyTracked = false
+            var faceTracked = false
             var armSpread: Float = 0
             var armHeight: Float = 0.5
             var reachHeight: Float = 0.5
@@ -223,6 +275,7 @@ final class ExpressionTracker: @unchecked Sendable {
             if let body = bodyReq.results?.first,
                let pts = try? body.recognizedPoints(.all) {
                 detected = true
+                bodyTracked = true
 
                 func jointPt(_ name: VNHumanBodyPoseObservation.JointName, minConf: Float = 0.10) -> SIMD2<Float>? {
                     guard let j = pts[name], j.confidence > minConf else { return nil }
@@ -338,6 +391,7 @@ final class ExpressionTracker: @unchecked Sendable {
             var eyesTracked = false
             if let face = faceReq.results?.first {
                 detected = true
+                faceTracked = true
                 func eyeOpenAmount(_ eye: VNFaceLandmarkRegion2D?) -> Float? {
                     guard let eye, eye.pointCount >= 4 else { return nil }
                     let points = eye.normalizedPoints
@@ -390,29 +444,69 @@ final class ExpressionTracker: @unchecked Sendable {
                 self.lock.unlock()
                 return
             }
+            let rawHorizontal = max(0, min(1, 0.5 + 0.5 * horizontalPos))
+            let rawTiltLeft = max(0, -headTilt)
+            let rawTiltRight = max(0, headTilt)
+            var rawValues: [ExpressionControl: Float] = [:]
+            if faceTracked {
+                rawValues[.smile] = smile
+                rawValues[.frown] = frown
+                rawValues[.mouth] = mouthOpen
+                if eyesTracked {
+                    rawValues[.leftEye] = leftEyeOpenness
+                    rawValues[.rightEye] = rightEyeOpenness
+                }
+            }
+            if bodyTracked {
+                rawValues[.headTiltLeft] = rawTiltLeft
+                rawValues[.headTiltRight] = rawTiltRight
+                rawValues[.reach] = reachHeight
+                rawValues[.armSpread] = armSpread
+                rawValues[.horizontal] = rawHorizontal
+            }
+            self.latestRawValues = rawValues
+            let cal = self.calibration
+            let calibratedSmile = cal.normalized(smile, for: .smile)
+            let calibratedFrown = cal.normalized(frown, for: .frown)
+            let calibratedMouth = cal.normalized(mouthOpen, for: .mouth)
+            let calibratedLeftEye = cal.normalized(leftEyeOpenness, for: .leftEye)
+            let calibratedRightEye = cal.normalized(rightEyeOpenness, for: .rightEye)
+            let calibratedTilt = max(
+                -1,
+                min(
+                    1,
+                    cal.normalized(rawTiltRight, for: .headTiltRight)
+                        - cal.normalized(rawTiltLeft, for: .headTiltLeft)
+                )
+            )
+            let calibratedReach = cal.normalized(reachHeight, for: .reach)
+            let calibratedSpread = cal.normalized(armSpread, for: .armSpread)
+            let calibratedHorizontal = 2 * cal.normalized(rawHorizontal, for: .horizontal) - 1
             let a = 1 - self.smoothingRetention
             let prev = self.state
-            let s = prev.detected ? (prev.smileAmount * (1 - a) + smile * a) : smile
-            let f = prev.detected ? (prev.frownAmount * (1 - a) + frown * a) : frown
-            let m = prev.detected ? (prev.mouthOpenAmount * (1 - a) + mouthOpen * a) : mouthOpen
-            let eyes = prev.detected ? (prev.eyeOpenness * (1 - a) + eyeOpenness * a) : eyeOpenness
-            let sp = prev.detected ? (prev.armSpread * (1 - a) + armSpread * a) : armSpread
-            let ah = prev.detected ? (prev.armHeight * (1 - a) + armHeight * a) : armHeight
-            let rh = prev.detected ? (prev.reachHeight * (1 - a) + reachHeight * a) : reachHeight
-            let hp = prev.detected ? (prev.horizontalPos * (1 - a) + horizontalPos * a) : horizontalPos
+            let s = prev.detected ? (prev.smileAmount * (1 - a) + calibratedSmile * a) : calibratedSmile
+            let f = prev.detected ? (prev.frownAmount * (1 - a) + calibratedFrown * a) : calibratedFrown
+            let m = prev.detected ? (prev.mouthOpenAmount * (1 - a) + calibratedMouth * a) : calibratedMouth
+            let eyes = prev.detected ? (prev.eyeOpenness * (1 - a) + 0.5 * (calibratedLeftEye + calibratedRightEye) * a) : 0.5 * (calibratedLeftEye + calibratedRightEye)
+            let sp = prev.detected ? (prev.armSpread * (1 - a) + calibratedSpread * a) : calibratedSpread
+            let ah = prev.detected ? (prev.armHeight * (1 - a) + calibratedReach * a) : calibratedReach
+            let rh = prev.detected ? (prev.reachHeight * (1 - a) + calibratedReach * a) : calibratedReach
+            let hp = prev.detected ? (prev.horizontalPos * (1 - a) + calibratedHorizontal * a) : calibratedHorizontal
             let be = prev.detected ? (prev.bodyEnergy * (1 - a) + bodyEnergy * a) : bodyEnergy
-            let ht = prev.detected ? (prev.headTilt * (1 - a) + headTilt * a) : headTilt
+            let ht = prev.detected ? (prev.headTilt * (1 - a) + calibratedTilt * a) : calibratedTilt
 
             self.state = ExpressionState(
                 detected: detected,
+                faceTracked: faceTracked,
+                bodyTracked: bodyTracked,
                 source: .rearPerson,
                 smileAmount: s,
                 frownAmount: f,
                 mouthOpenAmount: m,
                 browRaiseAmount: ah,
                 eyeOpenness: eyes,
-                leftEyeOpenness: leftEyeOpenness,
-                rightEyeOpenness: rightEyeOpenness,
+                leftEyeOpenness: calibratedLeftEye,
+                rightEyeOpenness: calibratedRightEye,
                 eyesTracked: eyesTracked,
                 headTilt: ht,
                 distanceMeters: dist,

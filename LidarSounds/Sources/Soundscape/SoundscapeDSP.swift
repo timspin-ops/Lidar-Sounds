@@ -809,6 +809,16 @@ final class MultiVoiceSoundscapeDSP {
         var v6 = packet.voice6; v6.spatialEnabled = spatialOn && v6.spatialEnabled
         var v7 = packet.voice7; v7.spatialEnabled = spatialOn && v7.spatialEnabled
 
+        let activeVoiceCount =
+            (v0.active && v0.gain > 0.0001 ? 1 : 0)
+            + (v1.active && v1.gain > 0.0001 ? 1 : 0)
+            + (v2.active && v2.gain > 0.0001 ? 1 : 0)
+            + (v3.active && v3.gain > 0.0001 ? 1 : 0)
+            + (v4.active && v4.gain > 0.0001 ? 1 : 0)
+            + (v5.active && v5.gain > 0.0001 ? 1 : 0)
+            + (v6.active && v6.gain > 0.0001 ? 1 : 0)
+            + (v7.active && v7.gain > 0.0001 ? 1 : 0)
+        let voiceMixGain: Float = activeVoiceCount > 1 ? 1.0 / sqrtf(Float(activeVoiceCount)) : 1.0
         let delaySamples = max(64, min(delayBufSize - 2, Int(sampleRate * (0.31 - motion * 0.08))))
         var rmsL: Float = 0
         var rmsR: Float = 0
@@ -827,8 +837,8 @@ final class MultiVoiceSoundscapeDSP {
             if v6.active { let s = voices[6].renderSample(target: v6); sumL += s.left; sumR += s.right }
             if v7.active { let s = voices[7].renderSample(target: v7); sumL += s.left; sumR += s.right }
 
-            var sL = sumL
-            var sR = sumR
+            var sL = sumL * voiceMixGain
+            var sR = sumR * voiceMixGain
 
             if swishRemaining > 0 {
                 let progress = 1.0 - Float(swishRemaining) / Float(max(1, swishDuration))

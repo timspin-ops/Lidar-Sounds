@@ -15,6 +15,7 @@ final class HandThereminTracker {
     private var slotStates = Array(repeating: TrackedHandState(), count: 4)
     private var slotLastSeen = Array(repeating: TimeInterval(0), count: 4)
     private var lastVisionTimestamp: TimeInterval = 0
+    private var lastSubmittedVisionTimestamp: TimeInterval = 0
     private var generation: UInt64 = 0
 
     func reset() {
@@ -24,6 +25,7 @@ final class HandThereminTracker {
         slotStates = Array(repeating: TrackedHandState(), count: 4)
         slotLastSeen = Array(repeating: TimeInterval(0), count: 4)
         lastVisionTimestamp = 0
+        lastSubmittedVisionTimestamp = 0
         generation &+= 1
         isProcessingVision = false
     }
@@ -46,16 +48,18 @@ final class HandThereminTracker {
         timestamp: TimeInterval,
         maxHandCount: Int = 4,
         isFrontCamera: Bool = false,
-        maxRangeMeters: Float = 0.36,
+        maxRangeMeters: Float = 0.97,
         holdWhenLost: Bool = true,
         smoothingRetention: Float = 0.60
     ) {
         stateLock.lock()
-        if isProcessingVision {
+        if isProcessingVision
+            || (lastSubmittedVisionTimestamp > 0 && timestamp - lastSubmittedVisionTimestamp < 1.0 / 15.0) {
             stateLock.unlock()
             return
         }
         isProcessingVision = true
+        lastSubmittedVisionTimestamp = timestamp
         let jobGeneration = generation
         stateLock.unlock()
 

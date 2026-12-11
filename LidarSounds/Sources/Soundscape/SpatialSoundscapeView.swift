@@ -5,25 +5,28 @@ import UIKit
 struct SpatialSoundscapeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @StateObject private var engine = SpatialSoundscapeEngine()
+    @StateObject private var engine: SpatialSoundscapeEngine
+    @ObservedObject private var externalOutput: ExternalOutputBridge
     var onClose: (() -> Void)? = nil
     var splashComplete: Bool = true
 
+    init(onClose: (() -> Void)? = nil, splashComplete: Bool = true) {
+        let engine = SpatialSoundscapeEngine()
+        _engine = StateObject(wrappedValue: engine)
+        _externalOutput = ObservedObject(wrappedValue: engine.externalOutput)
+        self.onClose = onClose
+        self.splashComplete = splashComplete
+    }
+
     private enum ConsoleTab: String, CaseIterable, Identifiable {
         case synth = "SYNTH"
-        case layers = "LAYERS"
-        case effects = "FX"
-        case link = "LINK"
-        case studio = "STUDIO"
+        case controller = "MIDI"
         var id: String { rawValue }
 
         var iconName: String {
             switch self {
             case .synth: return "waveform.path"
-            case .layers: return "square.3.layers.3d"
-            case .effects: return "sparkles"
-            case .link: return "dot.radiowaves.left.and.right"
-            case .studio: return "record.circle"
+            case .controller: return "pianokeys"
             }
         }
     }
@@ -44,7 +47,7 @@ struct SpatialSoundscapeView: View {
                 && engine.sensorSource == .frontTrueDepth
                 && !engine.isUpsideDownThereminActive
             let isExpressionHUD = engine.mode == .expression && engine.showCameraFeed
-            if !engine.controllerOnly && engine.showCameraFeed && (engine.isLiDARSupported || frontActive) {
+            if engine.showCameraFeed && (engine.isLiDARSupported || frontActive) {
                 SoundscapeARBackground(session: engine.arSession)
                     .ignoresSafeArea()
                     .opacity(isExpressionHUD ? 0.74 : 0.45)
@@ -74,30 +77,20 @@ struct SpatialSoundscapeView: View {
                 .ignoresSafeArea()
             }
 
-            if engine.controllerOnly {
-                controllerOnlyInterface
-                    .transition(.opacity)
-            } else {
-                VStack(spacing: 8) {
-                    topBar
-                    modeSelectorBar
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    sensorContextBar
-                    if engine.mode == .expression && consoleExpanded {
-                        expressionStatusStrip
-                            .transition(.opacity)
-                    }
-                    Spacer()
-                    if consoleExpanded {
-                        instrumentConsole
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                    floatingGlassDock
+            VStack(spacing: 7) {
+                topBar
+                interfaceSelector
+                modeSelectorBar
+                sensorContextBar
+                if engine.mode == .expression {
+                    expressionStatusStrip
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
-                .padding(.bottom, 12)
+                Spacer(minLength: 0)
+                instrumentConsole
             }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
 
             if splashComplete && showLaunchOverlay {
                 AuralisLaunchOverlay(
@@ -130,14 +123,13 @@ struct SpatialSoundscapeView: View {
                 break
             }
         }
-        .onChange(of: engine.mode) { _, newMode in
-            if newMode == .multiLayer || newMode == .environmentalOrchestra || newMode == .dualHandTheremin {
-                activeTab = .layers
-            }
+        .onChange(of: activeTab) { _, tab in
+            engine.controllerOnly = tab == .controller
         }
-        .onChange(of: engine.controllerOnly) { _, enabled in
-            if enabled {
-                consoleExpanded = false
+        .onChange(of: engine.sensorSource) { _, sensor in
+            let supported = expressionControls(for: sensor)
+            if !supported.contains(engine.expressionMonitorControl), let first = supported.first {
+                engine.expressionMonitorControl = first
             }
         }
         .sheet(item: $btSheetMode) { role in
@@ -271,7 +263,7 @@ struct SpatialSoundscapeView: View {
     // MARK: - Futuristic Canvas Visualizer
 
     private var soundscapeFieldCanvas: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: false)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let motion = engine.motionSnapshot
             let audioLevel = min(1.0, (engine.meterLeft + engine.meterRight) * 0.6 + motion.motionMagnitude * 0.5)
@@ -1179,46 +1171,65 @@ struct SpatialSoundscapeView: View {
         )
     }
 
-    private var modeSelectorBar: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 7) {
-                sensorSelectorButton("FRONT", detail: "TRUEDEPTH", icon: "faceid", sensor: .frontTrueDepth)
-                sensorSelectorButton("BACK", detail: "LiDAR", icon: "sensor.tag.radiowaves.forward.fill", sensor: .rearLiDAR)
-            }
-            HStack(spacing: 7) {
-                if engine.sensorSource == .frontTrueDepth {
-                    performanceModeButton(
-                        "THEREMIN",
-                        subtitle: "Hand distance → pitch",
-                        icon: "hand.raised.fill",
-                        mode: .theremin,
-                        sensor: .frontTrueDepth
-                    )
-                    performanceModeButton(
-                        "EXPRESSION",
-                        subtitle: "Eyes · brows · head",
-                        icon: "face.smiling.inverse",
-                        mode: .expression,
-                        sensor: .frontTrueDepth
-                    )
-                } else {
-                    performanceModeButton(
-                        "LiDAR SCAN",
-                        subtitle: engine.lidarTracksDistance ? "Distance → pitch" : "Room motion → notes",
-                        icon: "sensor.tag.radiowaves.forward.fill",
-                        mode: .motionSonification,
-                        sensor: .rearLiDAR
-                    )
-                    performanceModeButton(
-                        "BODY MOVEMENT",
-                        subtitle: "Pose → expression",
-                        icon: "figure.arms.open",
-                        mode: .expression,
-                        sensor: .rearLiDAR
-                    )
+    private var interfaceSelector: some View {
+        HStack(spacing: 4) {
+            ForEach(ConsoleTab.allCases) { tab in
+                let active = activeTab == tab
+                Button {
+                    activeTab = tab
+                } label: {
+                    Label(tab.rawValue, systemImage: tab.iconName)
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .foregroundStyle(active ? .black : .white.opacity(0.78))
+                        .background(active ? Color.cyan : Color.white.opacity(0.07), in: Capsule())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
+        .padding(4)
+        .background(.ultraThinMaterial, in: Capsule())
+    }
+
+    private var modeSelectorBar: some View {
+        HStack(spacing: 5) {
+            inputModeButton("HAND", detail: "FRONT", icon: "hand.raised.fill", mode: .theremin, sensor: .frontTrueDepth)
+            inputModeButton("FACE", detail: "FRONT", icon: "face.smiling.inverse", mode: .expression, sensor: .frontTrueDepth)
+            inputModeButton("BODY", detail: "BACK", icon: "figure.arms.open", mode: .expression, sensor: .rearLiDAR)
+            inputModeButton("LiDAR", detail: "BACK", icon: "sensor.tag.radiowaves.forward.fill", mode: .motionSonification, sensor: .rearLiDAR)
+        }
+    }
+
+    private func inputModeButton(
+        _ title: String,
+        detail: String,
+        icon: String,
+        mode: SoundscapeMode,
+        sensor: SensorSourceMode
+    ) -> some View {
+        let active = engine.mode == mode && engine.sensorSource == sensor
+        return Button {
+            engine.selectPerformance(mode: mode, sensor: sensor)
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .bold))
+                Text(title)
+                    .font(.system(size: 8, weight: .black, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(detail)
+                    .font(.system(size: 6, weight: .bold, design: .monospaced))
+                    .opacity(0.65)
+            }
+            .foregroundStyle(active ? .black : .white.opacity(0.78))
+            .frame(maxWidth: .infinity, minHeight: 43)
+            .background(active ? Color.cyan : Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 11))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func sensorSelectorButton(
@@ -1372,20 +1383,59 @@ struct SpatialSoundscapeView: View {
     }
 
     private var expressionStatusStrip: some View {
-        let e = engine.expressionState
-        return HStack(spacing: 6) {
-            expressionBadge(title: "SMILE", value: e.smileAmount, color: Color(red: 0.98, green: 0.78, blue: 0.22))
-            expressionBadge(title: "FROWN", value: e.frownAmount, color: .purple)
-            expressionBadge(title: "MOUTH", value: e.mouthOpenAmount, color: .cyan)
-            if e.eyesTracked {
-                expressionBadge(title: "EYES", value: e.eyeOpenness, color: .mint)
+        let state = engine.expressionState
+        let controls = expressionControls(for: engine.sensorSource)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 5), count: 4)
+        return LazyVGrid(columns: columns, spacing: 5) {
+            ForEach(controls) { control in
+                expressionBadge(
+                    title: expressionShortName(control, sensor: engine.sensorSource),
+                    value: state.value(for: control),
+                    color: expressionColor(control)
+                )
             }
-            if e.source == .frontTrueDepth {
-                expressionBadge(title: "BROW", value: e.browRaiseAmount, color: .mint)
-            } else {
-                expressionBadge(title: "REACH", value: e.reachHeight, color: .mint)
-                expressionBadge(title: "L↔R", value: max(0, min(1, 0.5 + 0.5 * e.horizontalPos)), color: .orange)
-            }
+        }
+        .padding(6)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.cyan.opacity(0.20), lineWidth: 0.7)
+        )
+    }
+
+    private func expressionControls(for sensor: SensorSourceMode) -> [ExpressionControl] {
+        if sensor == .frontTrueDepth {
+            return [.smile, .frown, .mouth, .leftBrow, .rightBrow, .leftEye, .rightEye, .headTiltLeft, .headTiltRight]
+        }
+        return [.reach, .armSpread, .horizontal, .headTiltLeft, .headTiltRight]
+    }
+
+    private func expressionShortName(_ control: ExpressionControl, sensor: SensorSourceMode) -> String {
+        switch control {
+        case .smile: return "SMILE"
+        case .frown: return "FROWN"
+        case .mouth: return "MOUTH"
+        case .leftBrow: return "L BROW"
+        case .rightBrow: return "R BROW"
+        case .leftEye: return "L EYE"
+        case .rightEye: return "R EYE"
+        case .headTiltLeft: return sensor == .rearLiDAR ? "TILT L" : "TILT L"
+        case .headTiltRight: return sensor == .rearLiDAR ? "TILT R" : "TILT R"
+        case .reach: return "REACH"
+        case .armSpread: return "ARM SPAN"
+        case .horizontal: return "LEFT / RIGHT"
+        }
+    }
+
+    private func expressionColor(_ control: ExpressionControl) -> Color {
+        switch control {
+        case .smile: return .yellow
+        case .frown: return .purple
+        case .mouth: return .cyan
+        case .leftBrow, .rightBrow: return .mint
+        case .leftEye, .rightEye: return .orange
+        case .headTiltLeft, .headTiltRight: return .pink
+        case .reach, .armSpread, .horizontal: return .green
         }
     }
 
@@ -1413,48 +1463,25 @@ struct SpatialSoundscapeView: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    // MARK: - Bottom Instrument Console (Synth · Layers/Orchestra · FX Rack)
+    // MARK: - Two focused instrument interfaces
 
     private var instrumentConsole: some View {
-        VStack(spacing: 10) {
-            Picker("Console", selection: $activeTab) {
-                ForEach(ConsoleTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
+        ScrollView(showsIndicators: false) {
+            Group {
+                if activeTab == .synth {
+                    synthInterface
+                } else {
+                    midiInterface
                 }
             }
-            .pickerStyle(.segmented)
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 12) {
-                    switch activeTab {
-                    case .synth:
-                        synthControlsSection
-                    case .layers:
-                        layersOrOrchestraSection
-                    case .effects:
-                        effectsRackSection
-                    case .link:
-                        LinkConsoleSection(
-                            output: engine.externalOutput,
-                            onOpenBT: { btSheetMode = $0 },
-                            onOpenWizard: { showConnectionWizard = true }
-                        )
-                    case .studio:
-                        StudioConsoleSection(engine: engine) {
-                            showGuide = true
-                        }
-                    }
-                }
-                .padding(.bottom, 4)
-            }
-            .frame(maxHeight: verticalSizeClass == .compact ? 210 : 350)
+            .padding(11)
         }
-        .padding(12)
+        .frame(maxHeight: verticalSizeClass == .compact ? 245 : 330)
         .background(.ultraThinMaterial)
         .background(Color(red: 0.04, green: 0.05, blue: 0.09).opacity(0.68))
-        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .clipShape(RoundedRectangle(cornerRadius: 18))
         .overlay(
-            RoundedRectangle(cornerRadius: 24)
+            RoundedRectangle(cornerRadius: 18)
                 .stroke(
                     LinearGradient(
                         colors: [.cyan.opacity(0.45), Color(red: 0.65, green: 0.35, blue: 1.0).opacity(0.4)],
@@ -1464,6 +1491,327 @@ struct SpatialSoundscapeView: View {
                     lineWidth: 0.9
                 )
         )
+    }
+
+    private var synthInterface: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("PICK A VIBE")
+                    .font(.system(size: 9, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.6))
+                Spacer()
+                Toggle("HARMONY", isOn: $engine.harmonyEnabled)
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .tint(.cyan)
+                    .labelsHidden()
+                    .accessibilityLabel("Enable harmony")
+                Text("HARMONY")
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.cyan)
+            }
+
+            HStack(spacing: 6) {
+                ForEach(SynthVibe.allCases) { vibe in
+                    let active = engine.selectedVibe == vibe
+                    Button {
+                        engine.applyVibe(vibe)
+                    } label: {
+                        Text(vibe.rawValue)
+                            .font(.system(size: 9, weight: .black, design: .monospaced))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .foregroundStyle(active ? .black : .white)
+                            .background(active ? Color.cyan : Color.white.opacity(0.09), in: Capsule())
+                    }
+                }
+            }
+
+            HStack {
+                Text("VOICES")
+                    .font(.system(size: 9, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.6))
+                Spacer()
+                Picker("Scale", selection: $engine.scale) {
+                    ForEach(MusicalScale.allCases) { scale in
+                        Text(scale.rawValue).tag(scale)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.cyan)
+                Picker("Root", selection: $engine.rootSemitone) {
+                    ForEach(0..<MusicalPitchMapper.rootNoteNames.count, id: \.self) { note in
+                        Text(MusicalPitchMapper.rootNoteNames[note]).tag(note)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.cyan)
+            }
+
+            ForEach($engine.synthVoices) { $voice in
+                synthVoiceRow($voice)
+            }
+
+            DisclosureGroup("HAND RANGE & PITCH") {
+                handCalibrationPanel
+                    .padding(.top, 6)
+            }
+            .font(.system(size: 9, weight: .bold, design: .monospaced))
+            .tint(.cyan)
+
+            DisclosureGroup("ALL EFFECTS") {
+                effectsRackSection
+                    .padding(.top, 6)
+            }
+            .font(.system(size: 9, weight: .bold, design: .monospaced))
+            .tint(.cyan)
+        }
+    }
+
+    private func synthVoiceRow(_ voice: Binding<SynthVoiceConfig>) -> some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 6) {
+                Toggle("", isOn: voice.enabled)
+                    .labelsHidden()
+                    .tint(.cyan)
+                    .scaleEffect(0.78)
+                Text(voice.wrappedValue.name)
+                    .font(.system(size: 9, weight: .black, design: .monospaced))
+                    .frame(width: 48, alignment: .leading)
+                Picker("Voice engine", selection: voice.engine) {
+                    ForEach(SynthEngineType.allCases) { type in
+                        Text(type.shortName).tag(type)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.cyan)
+                Picker("Chord tone", selection: voice.chordDegree) {
+                    Text("ROOT").tag(0)
+                    Text("3RD").tag(1)
+                    Text("5TH").tag(2)
+                    Text("7TH").tag(3)
+                    Text("9TH").tag(4)
+                }
+                .pickerStyle(.menu)
+                .tint(.mint)
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 7) {
+                Text("LEVEL")
+                    .font(.system(size: 7, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.55))
+                Slider(value: voice.volume, in: 0...0.8)
+                    .tint(.cyan)
+                Toggle("ARP", isOn: voice.arpeggiatorEnabled)
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .tint(.mint)
+                    .fixedSize()
+            }
+
+            if voice.wrappedValue.arpeggiatorEnabled {
+                HStack(spacing: 6) {
+                    Picker("Pattern", selection: voice.arpeggiatorPattern) {
+                        ForEach(ArpPattern.allCases) { pattern in
+                            Text(pattern.rawValue).tag(pattern)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(.mint)
+                    Slider(value: voice.arpeggiatorBPM, in: 55...190)
+                        .tint(.mint)
+                    Text("\(Int(voice.wrappedValue.arpeggiatorBPM))")
+                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.mint)
+                }
+            }
+        }
+        .padding(7)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var handCalibrationPanel: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("Move your hand to each point, then capture it.")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(.white.opacity(0.68))
+            HStack(spacing: 6) {
+                Button("SET NEAR") { engine.calibrateHandNear() }
+                Button("SET FAR") { engine.calibrateHandFar() }
+                Spacer()
+                Text(String(format: "%.0f–%.0f cm", engine.thereminNearMeters * 100, engine.thereminFarMeters * 100))
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.cyan)
+            }
+            .buttonStyle(.bordered)
+            .tint(.cyan)
+            Toggle("Closer hand = higher pitch", isOn: $engine.closerRaisesPitch)
+                .font(.system(size: 9, weight: .medium))
+                .tint(.cyan)
+            labeledSlider(
+                title: "LOWEST PITCH",
+                value: $engine.thereminMinFrequencyHz,
+                range: 55...220,
+                display: String(format: "%.0f Hz", engine.thereminMinFrequencyHz)
+            )
+        }
+    }
+
+    private var midiInterface: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Circle()
+                    .fill(engine.externalOutput.midiEnabled && engine.externalOutput.midiDestinationCount > 0 ? .mint : .orange)
+                    .frame(width: 7, height: 7)
+                Text(outputStatus)
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Spacer(minLength: 3)
+                Button("TEST NOTE") { engine.externalOutput.sendTestNote() }
+                    .font(.system(size: 8, weight: .black, design: .monospaced))
+                    .tint(.mint)
+            }
+
+            Toggle("MIDI output to GarageBand / synth", isOn: $externalOutput.midiEnabled)
+                .font(.system(size: 10, weight: .bold))
+                .tint(.mint)
+            HStack(spacing: 6) {
+                Button("CONNECT") { btSheetMode = .central }
+                Button("ADVERTISE") { btSheetMode = .peripheral }
+                Button("REFRESH") { engine.externalOutput.refreshDestinations() }
+                Spacer(minLength: 0)
+                Picker("MIDI Channel", selection: $externalOutput.midiChannel) {
+                    ForEach(1...16, id: \.self) { channel in
+                        Text("CH \(channel)").tag(channel)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.cyan)
+            }
+            .font(.system(size: 8, weight: .bold, design: .monospaced))
+            .buttonStyle(.bordered)
+            .tint(.cyan)
+
+            HStack(spacing: 6) {
+                Button {
+                    showMappingMonitor = true
+                } label: {
+                    Label("MAPPINGS", systemImage: "slider.horizontal.3")
+                        .frame(maxWidth: .infinity)
+                }
+                Button {
+                    showConnectionWizard = true
+                } label: {
+                    Label("CONNECTION HELP", systemImage: "questionmark.circle")
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .font(.system(size: 8, weight: .bold, design: .monospaced))
+            .buttonStyle(.bordered)
+
+            if engine.mode == .expression {
+                expressionCalibrationPanel
+            }
+
+            DisclosureGroup("MIDI NOTE RANGE & SMOOTHING") {
+                VStack(spacing: 5) {
+                    noteRangeControl
+                    Slider(value: $externalOutput.midiSmoothing, in: 0...0.95)
+                        .tint(.mint)
+                    Toggle("Descending notes", isOn: Binding(
+                        get: { !engine.externalOutput.midiNotesAscending },
+                        set: { engine.externalOutput.midiNotesAscending = !$0 }
+                    ))
+                    .font(.system(size: 9, weight: .medium))
+                    .tint(.mint)
+                }
+                .padding(.top, 5)
+            }
+            .font(.system(size: 9, weight: .bold, design: .monospaced))
+            .tint(.mint)
+        }
+    }
+
+    private var noteRangeControl: some View {
+        VStack(spacing: 4) {
+            midiNoteRangeSlider(title: "LOW NOTE", value: Binding(
+                get: { engine.externalOutput.midiNoteLow },
+                set: { engine.externalOutput.midiNoteLow = $0 }
+            ), range: 0...max(0, engine.externalOutput.midiNoteHigh - 1))
+            midiNoteRangeSlider(title: "HIGH NOTE", value: Binding(
+                get: { engine.externalOutput.midiNoteHigh },
+                set: { engine.externalOutput.midiNoteHigh = $0 }
+            ), range: min(engine.externalOutput.midiNoteLow + 1, 127)...127)
+        }
+    }
+
+    private func midiNoteRangeSlider(title: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
+        HStack(spacing: 7) {
+            Text(title)
+                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.65))
+                .frame(width: 55, alignment: .leading)
+            Slider(value: Binding(
+                get: { Double(value.wrappedValue) },
+                set: { value.wrappedValue = Int($0.rounded()) }
+            ), in: Double(range.lowerBound)...Double(range.upperBound))
+            .tint(.mint)
+            Text("\(value.wrappedValue)")
+                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .foregroundStyle(.mint)
+                .frame(width: 22, alignment: .trailing)
+        }
+    }
+
+    private var expressionCalibrationPanel: some View {
+        let controls = expressionControls(for: engine.sensorSource)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("EXPRESSION CALIBRATION")
+                    .font(.system(size: 8, weight: .black, design: .monospaced))
+                    .foregroundStyle(.cyan)
+                Spacer()
+                Toggle("Track all", isOn: $engine.trackAllExpressions)
+                    .font(.system(size: 8, weight: .medium))
+                    .tint(.cyan)
+                    .fixedSize()
+            }
+            HStack(spacing: 6) {
+                Picker("Expression", selection: $engine.expressionMonitorControl) {
+                    ForEach(controls) { control in
+                        Text(control.rawValue).tag(control)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.cyan)
+                Text("\(Int(engine.expressionState.value(for: engine.expressionMonitorControl) * 100))%")
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.mint)
+            }
+            HStack(spacing: 6) {
+                Button("CAPTURE REST") {
+                    engine.calibrateExpression(engine.expressionMonitorControl, atActive: false)
+                }
+                Button("CAPTURE ACTIVE") {
+                    engine.calibrateExpression(engine.expressionMonitorControl, atActive: true)
+                }
+            }
+            .font(.system(size: 8, weight: .bold, design: .monospaced))
+            .buttonStyle(.bordered)
+            .tint(.cyan)
+            Toggle("Hear selected expression by pitch", isOn: $engine.expressionPitchMonitor)
+                .font(.system(size: 9, weight: .medium))
+                .tint(.mint)
+            if !engine.calibrationFeedback.isEmpty {
+                Text(engine.calibrationFeedback)
+                    .font(.system(size: 8, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.mint)
+                    .lineLimit(1)
+            }
+        }
+        .padding(8)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private var synthControlsSection: some View {
@@ -1567,9 +1915,9 @@ struct SpatialSoundscapeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 labeledSlider(
                     title: "THEREMIN PLAY RANGE",
-                    value: $engine.thereminRangeMeters,
-                    range: 0.22...1.20,
-                    display: String(format: "%.1f ft (%d cm)", engine.thereminRangeMeters * 3.28084, Int((engine.thereminRangeMeters * 100).rounded()))
+                    value: $engine.thereminFarMeters,
+                    range: 0.30...1.80,
+                    display: String(format: "%.1f ft (%d cm)", engine.thereminFarMeters * 3.28084, Int((engine.thereminFarMeters * 100).rounded()))
                 )
                 labeledSlider(
                     title: "LOWEST PITCH",
@@ -2344,9 +2692,12 @@ private struct MappingMonitorSheet: View {
         let face = engine.expressionState
         let motionAvailable = engine.isLiDARSupported && engine.sensorSource == .rearLiDAR
         let lidarDistanceActive = engine.lidarTracksDistance && motionAvailable
-        let range = max(0.20, engine.thereminRangeMeters)
-        let distanceNorm = normalized((range - max(0.06, hand.distanceMeters)) / (range - 0.06))
-        let directedDistance = engine.closerRaisesPitch ? distanceNorm : 1 - distanceNorm
+        let directedDistance = SoundscapeMappingBuilder.normalizedHandDistance(
+            hand.distanceMeters,
+            near: engine.thereminNearMeters,
+            far: engine.thereminFarMeters,
+            closerRaisesPitch: engine.closerRaisesPitch
+        )
 
         return [
             Row(

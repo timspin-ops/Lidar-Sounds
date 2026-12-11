@@ -118,6 +118,8 @@ struct BodySkeletonJoints: Equatable, Sendable {
 
 struct ExpressionState: Equatable, Sendable {
     var detected: Bool = false
+    var faceTracked: Bool = false
+    var bodyTracked: Bool = false
     var source: ExpressionCameraSource = .frontTrueDepth
     var smileAmount: Float = 0
     var frownAmount: Float = 0
@@ -128,6 +130,8 @@ struct ExpressionState: Equatable, Sendable {
     var rightEyeOpenness: Float = 1
     var leftBrowRaise: Float = 0
     var rightBrowRaise: Float = 0
+    var leftBrowTracked: Bool = false
+    var rightBrowTracked: Bool = false
     var eyesTracked: Bool = false
     var headTilt: Float = 0
     var distanceMeters: Float = 0.55
@@ -141,6 +145,72 @@ struct ExpressionState: Equatable, Sendable {
     var moodLabel: String = "Listening…"
     var poseAngles = BodyPoseAngles()
     var skeleton = BodySkeletonJoints()
+
+    func value(for control: ExpressionControl) -> Float {
+        switch control {
+        case .smile: return smileAmount
+        case .frown: return frownAmount
+        case .mouth: return mouthOpenAmount
+        case .leftBrow: return leftBrowRaise
+        case .rightBrow: return rightBrowRaise
+        case .leftEye: return leftEyeOpenness
+        case .rightEye: return rightEyeOpenness
+        case .headTiltLeft: return max(0, -headTilt)
+        case .headTiltRight: return max(0, headTilt)
+        case .reach: return reachHeight
+        case .armSpread: return armSpread
+        case .horizontal: return max(0, min(1, 0.5 + 0.5 * horizontalPos))
+        }
+    }
+}
+
+enum ExpressionControl: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case smile = "Smile"
+    case frown = "Frown"
+    case mouth = "Mouth open"
+    case leftBrow = "Left brow"
+    case rightBrow = "Right brow"
+    case leftEye = "Left eye"
+    case rightEye = "Right eye"
+    case headTiltLeft = "Head tilt left"
+    case headTiltRight = "Head tilt right"
+    case reach = "Reach height"
+    case armSpread = "Arms apart"
+    case horizontal = "Position left / right"
+
+    var id: String { rawValue }
+
+    var isBodyControl: Bool {
+        switch self {
+        case .reach, .armSpread, .horizontal, .headTiltLeft, .headTiltRight:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var isBrowControl: Bool {
+        self == .leftBrow || self == .rightBrow
+    }
+
+    var defaultRange: ExpressionCalibrationRange {
+        switch self {
+        case .smile: return ExpressionCalibrationRange(neutral: 0.02, active: 0.55)
+        case .frown: return ExpressionCalibrationRange(neutral: 0.02, active: 0.60)
+        case .mouth: return ExpressionCalibrationRange(neutral: 0.02, active: 0.60)
+        case .leftBrow, .rightBrow: return ExpressionCalibrationRange(neutral: 0.02, active: 0.50)
+        case .leftEye, .rightEye: return ExpressionCalibrationRange(neutral: 0.0, active: 1.0)
+        case .headTiltLeft, .headTiltRight: return ExpressionCalibrationRange(neutral: 0.0, active: 0.45)
+        case .reach: return ExpressionCalibrationRange(neutral: 0.0, active: 1.0)
+        case .armSpread: return ExpressionCalibrationRange(neutral: 0.0, active: 1.0)
+        case .horizontal: return ExpressionCalibrationRange(neutral: 0.0, active: 1.0)
+        }
+    }
+}
+
+struct ExpressionCalibrationRange: Equatable, Sendable {
+    var neutral: Float
+    var active: Float
 }
 
 // MARK: - Sweeping-Filter Arpeggiator
@@ -164,6 +234,35 @@ struct ArpeggiatorConfig: Equatable, Sendable {
     var filterSweepRateHz: Float = 0.28
     var filterSweepDepth: Float = 0.85
     var filterResonance: Float = 0.58
+}
+
+struct SynthVoiceConfig: Identifiable, Equatable, Sendable {
+    let id: Int
+    let name: String
+    var engine: SynthEngineType
+    var enabled: Bool
+    var volume: Float
+    var octaveOffset: Int
+    var chordDegree: Int
+    var arpeggiatorEnabled: Bool
+    var arpeggiatorPattern: ArpPattern
+    var arpeggiatorBPM: Float
+
+    static let defaultVoices: [SynthVoiceConfig] = [
+        SynthVoiceConfig(id: 0, name: "LEAD", engine: .analogSynth, enabled: true, volume: 0.42, octaveOffset: 0, chordDegree: 0, arpeggiatorEnabled: false, arpeggiatorPattern: .up, arpeggiatorBPM: 108),
+        SynthVoiceConfig(id: 1, name: "THIRD", engine: .ambientPad, enabled: false, volume: 0.22, octaveOffset: 0, chordDegree: 1, arpeggiatorEnabled: false, arpeggiatorPattern: .upDown, arpeggiatorBPM: 108),
+        SynthVoiceConfig(id: 2, name: "FIFTH", engine: .physicalModeling, enabled: false, volume: 0.16, octaveOffset: 0, chordDegree: 2, arpeggiatorEnabled: false, arpeggiatorPattern: .shimmer, arpeggiatorBPM: 108),
+        SynthVoiceConfig(id: 3, name: "SHIMMER", engine: .bell, enabled: false, volume: 0.10, octaveOffset: 1, chordDegree: 4, arpeggiatorEnabled: false, arpeggiatorPattern: .sparkle, arpeggiatorBPM: 108)
+    ]
+}
+
+enum SynthVibe: String, CaseIterable, Identifiable, Sendable {
+    case warm = "Warm"
+    case space = "Space"
+    case glass = "Glass"
+    case pulse = "Pulse"
+
+    var id: String { rawValue }
 }
 
 enum ArpeggiatorEngine {
@@ -761,7 +860,16 @@ struct FaceCalibrationConfig: Equatable, Sendable {
     var neutralBrow: Float = 0.05
     var maxBrow: Float = 0.45
     var neutralTilt: Float = 0.0
-    var sensitivity: Float = 1.8
+    var sensitivity: Float = 1.0
+    var ranges: [ExpressionControl: ExpressionCalibrationRange] = [:]
+
+    func normalized(_ raw: Float, for control: ExpressionControl) -> Float {
+        let range = ranges[control] ?? control.defaultRange
+        let span = range.active - range.neutral
+        guard abs(span) >= 0.04 else { return 0 }
+        let value = max(0, min(1, ((raw - range.neutral) / span) * sensitivity))
+        return powf(value, 0.82)
+    }
 }
 
 struct TrackedHandState: Equatable, Sendable {

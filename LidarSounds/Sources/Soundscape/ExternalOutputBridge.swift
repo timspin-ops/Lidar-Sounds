@@ -128,6 +128,7 @@ final class ExternalOutputBridge: ObservableObject {
     private var lastPressure: UInt8 = 255
     private var lastBend: Int = 8192
     private var lastBendChannel: UInt8?
+    private var expressionBendWasActive = false
     private var lastArpeggiatorStepID: UInt32?
     private var configuredBendChannel: UInt8?
     private var configuredBendRange: UInt8?
@@ -228,6 +229,7 @@ final class ExternalOutputBridge: ObservableObject {
         lastArpeggiatorStepID = nil
         lastBendChannel = nil
         lastBend = 8192
+        expressionBendWasActive = false
         smoothedMappingValues.removeAll()
         lastCCValues.removeAll()
     }
@@ -334,6 +336,42 @@ final class ExternalOutputBridge: ObservableObject {
         return UInt8(lower + Int((Float(upper - lower) * directed).rounded()))
     }
 
+    nonisolated static func stableMIDINote(
+        value: Float,
+        low: Int,
+        high: Int,
+        ascending: Bool,
+        previous: UInt8?,
+        hysteresis: Float = 0.12
+    ) -> UInt8 {
+        let target = mappedMIDINote(value: value, low: low, high: high, ascending: ascending)
+        guard let previous, Int(previous) >= max(0, low), Int(previous) <= min(127, high),
+              abs(Int(target) - Int(previous)) == 1 else {
+            return target
+        }
+        let lower = max(0, min(127, low))
+        let upper = max(lower, min(127, high))
+        let normalized = max(0, min(1, value))
+        let directed = ascending ? normalized : 1 - normalized
+        let position = Float(lower) + Float(upper - lower) * directed
+        if target > previous && position < Float(previous) + 0.5 + hysteresis {
+            return previous
+        }
+        if target < previous && position > Float(previous) - 0.5 - hysteresis {
+            return previous
+        }
+        return target
+    }
+
+    nonisolated static func pitchBendBytes(value: Float, channel: UInt8) -> [UInt8] {
+        let bend14 = Int((max(0, min(1, value)) * 16383).rounded())
+        return [
+            0xE0 | (channel & 0x0F),
+            UInt8(bend14 & 0x7F),
+            UInt8((bend14 >> 7) & 0x7F)
+        ]
+    }
+
     private func smoothedValue(_ source: String, value: Float) -> Float {
         let value = max(0, min(1, value))
         guard let previous = smoothedMappingValues[source] else {
@@ -347,27 +385,23 @@ final class ExternalOutputBridge: ObservableObject {
     }
 
     private func sendMappedPitchBend(_ value: Float, channel: UInt8) {
-        let range = midiNoteRange
-        let center = Float((range.lowerBound + range.upperBound) / 2)
-        let bendRange = Float(max(1, max((range.upperBound + range.lowerBound) / 2 - range.lowerBound,
-                                        range.upperBound - (range.upperBound + range.lowerBound) / 2)))
-        let targetNote = center + (max(0, min(1, value)) * 2 - 1) * bendRange
-        let bendNorm = max(-1, min(1, (targetNote - center) / bendRange))
-        let bend14 = max(0, min(16383, Int(8192 + bendNorm * 8191)))
+        let bytes = Self.pitchBendBytes(value: value, channel: channel)
+        let bend14 = Int(bytes[1]) | (Int(bytes[2]) << 7)
         if lastBendChannel != channel || abs(bend14 - lastBend) >= 24 {
             lastBend = bend14
             lastBendChannel = channel
-            sendMIDI([0xE0 | channel, UInt8(bend14 & 0x7F), UInt8((bend14 >> 7) & 0x7F)])
+            sendMIDI(bytes)
         }
     }
 
     private func sendMappedNote(_ source: String, value: Float, active: Bool, channel: UInt8) {
         let oldNote = activeMappedNotes[source]
-        let note = Self.mappedMIDINote(
+        let note = Self.stableMIDINote(
             value: value,
             low: midiNoteLow,
             high: midiNoteHigh,
-            ascending: midiNotesAscending
+            ascending: midiNotesAscending,
+            previous: oldNote
         )
         let newNote = active ? note : nil
         guard oldNote != newNote else { return }
@@ -450,16 +484,32 @@ final class ExternalOutputBridge: ObservableObject {
             ? max(Float(noteRange.lowerBound), min(Float(noteRange.upperBound), 69.0 + 12.0 * log2f(outputFrequencyHz / 440.0)))
             : 60.0
         let midiFloat = frequencyMIDI
+        let expressionBendActive = mode == .expression && expr.detected && (
+            mapping.mouthOpenCC == .pitchBend
+            || mapping.leftBrowCC == .pitchBend
+            || mapping.rightBrowCC == .pitchBend
+            || mapping.headTiltCC == .pitchBend
+            || mapping.smileCC == .pitchBend
+            || mapping.browCC == .pitchBend
+            || (expr.eyesTracked && mapping.eyeOpennessCC == .pitchBend)
+            || (expr.eyesTracked && mapping.leftEyeCC == .pitchBend)
+            || (expr.eyesTracked && mapping.rightEyeCC == .pitchBend)
+        )
         let targetNote = UInt8(continuousPitch && arpeggiatorStepID == nil
                               ? rangeCenter
                               : max(0, min(127, Int(roundf(frequencyMIDI)))))
-        let forcedNote = continuousPitch || arpeggiatorStepID != nil
+        let forcedNote = continuousPitch || arpeggiatorStepID != nil || expressionBendActive
         let midiEnergy = forcedNote && outputFrequencyHz > 16 ? max(clampedEnergy, 0.24) : clampedEnergy
 
         if midiEnabled {
+            if expressionBendWasActive && !expressionBendActive {
+                sendMappedPitchBend(0.5, channel: midiChannelByte)
+            }
+            expressionBendWasActive = expressionBendActive
             if !mpeEnabled { sendStandardPitchBendRange() }
             let ch = midiChannelByte
-            let continuousBend = continuousPitch && mapping.handDistanceCC == .pitchBend && arpeggiatorStepID == nil
+            let continuousBend = (continuousPitch && mapping.handDistanceCC == .pitchBend && arpeggiatorStepID == nil)
+                || expressionBendActive
             let routeBaseFrequency = arpeggiatorStepID != nil || continuousBend
             if routeBaseFrequency && outputFrequencyHz > 16 && (midiEnergy > 0.06 || forcedNote) {
                 let newArpeggiatorStep = arpeggiatorStepID.map { $0 != lastArpeggiatorStepID } ?? false
@@ -476,7 +526,7 @@ final class ExternalOutputBridge: ObservableObject {
 
                 let semiDelta = midiFloat - Float(targetNote)
                 let bendNorm = max(-1, min(1, semiDelta / bendRange))
-                let bend14 = max(0, min(16383, Int(8192 + bendNorm * 8191)))
+                let bend14 = max(0, min(16383, Int(((bendNorm + 1) * 0.5 * 16383).rounded())))
                 if lastBendChannel != ch || abs(bend14 - lastBend) >= 24 {
                     lastBend = bend14
                     lastBendChannel = ch
