@@ -514,6 +514,7 @@ final class SoundscapeTests: XCTestCase {
         config.autoEvolveHarmony = false
         config.harmonyEnabled = false
         config.scale = .chromatic
+        config.gestureMapping.fingerCountTarget = .off
         let hand = TrackedHandState(detected: true, distanceMeters: 0.25, heightNormalized: 0.7)
         let hands = HandTrackingSnapshot(primaryHand: hand, hands: [hand], handCount: 1)
 

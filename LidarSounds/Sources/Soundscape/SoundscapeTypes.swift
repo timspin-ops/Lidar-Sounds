@@ -854,7 +854,7 @@ struct GestureMappingConfig: Equatable, Sendable {
     var eyeOpennessTarget: GestureEffectTarget = .off
     var reachTarget: GestureEffectTarget = .pitch
     var armSpreadTarget: GestureEffectTarget = .filterCutoff
-    var horizontalTarget: GestureEffectTarget = .off
+    var horizontalTarget: GestureEffectTarget = .filterCutoff
 }
 
 struct FaceCalibrationConfig: Equatable, Sendable {
