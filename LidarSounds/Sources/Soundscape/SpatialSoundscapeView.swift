@@ -2704,7 +2704,7 @@ private struct MappingMonitorSheet: View {
                 id: "distance", source: "Hand distance",
                 soundTarget: engine.gestureMapping.handDistanceTarget.rawValue,
                 midiTarget: output.mapping.handDistanceCC,
-                value: directedDistance,
+                value: Double(directedDistance),
                 readout: String(format: "%.2f m", hand.distanceMeters),
                 state: held ? "HOLDING LAST" : (handAvailable ? "LIVE" : "WAITING FOR HAND"),
                 isAvailable: handAvailable, isHolding: held
