@@ -82,6 +82,18 @@ final class ExpressionTracker: @unchecked Sendable {
         return state
     }
 
+    func markFaceLost() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard state.source == .frontTrueDepth else { return }
+        state = ExpressionState(source: .frontTrueDepth, moodLabel: "Waiting for face")
+        latestRawValues.removeAll()
+        latestRawMouth = 0
+        latestRawSmile = 0
+        latestRawBrow = 0
+        latestRawTilt = 0
+    }
+
     func captureCalibration(_ control: ExpressionControl, atActive: Bool) -> FaceCalibrationConfig? {
         lock.lock()
         defer { lock.unlock() }

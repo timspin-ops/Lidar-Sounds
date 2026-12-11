@@ -4,7 +4,7 @@ import Foundation
 import Network
 import SwiftUI
 
-enum MIDICCTarget: Int, CaseIterable, Identifiable, Sendable {
+enum MIDICCTarget: Int, CaseIterable, Identifiable, Hashable, Sendable {
     case noteAndModWheel = -4
     case note = -3
     case pitchBend = -2
@@ -50,6 +50,7 @@ struct ExternalMIDIMapping: Equatable, Sendable {
     var twoHandSpreadCC: MIDICCTarget = .cutoff
     var mouthOpenCC: MIDICCTarget = .cutoff
     var smileCC: MIDICCTarget = .reverb
+    var frownCC: MIDICCTarget = .off
     var browCC: MIDICCTarget = .echo
     var leftBrowCC: MIDICCTarget = .off
     var rightBrowCC: MIDICCTarget = .off
@@ -57,6 +58,9 @@ struct ExternalMIDIMapping: Equatable, Sendable {
     var eyeOpennessCC: MIDICCTarget = .off
     var leftEyeCC: MIDICCTarget = .off
     var rightEyeCC: MIDICCTarget = .off
+    var reachCC: MIDICCTarget = .off
+    var armSpreadCC: MIDICCTarget = .off
+    var horizontalCC: MIDICCTarget = .off
     var lidarMotionCC: MIDICCTarget = .noteAndModWheel
 }
 
@@ -596,6 +600,10 @@ final class ExternalOutputBridge: ObservableObject {
                             value: expr.smileAmount,
                             active: expr.detected,
                             channel: ch)
+            dispatchMapping("frown", target: mapping.frownCC,
+                            value: expr.frownAmount,
+                            active: expr.detected,
+                            channel: ch)
             dispatchMapping("brow", target: mapping.browCC,
                             value: expr.browRaiseAmount,
                             active: expr.detected,
@@ -611,6 +619,18 @@ final class ExternalOutputBridge: ObservableObject {
             dispatchMapping("eye-right", target: mapping.rightEyeCC,
                             value: expr.rightEyeOpenness,
                             active: expr.detected && expr.eyesTracked,
+                            channel: ch)
+            dispatchMapping("reach", target: mapping.reachCC,
+                            value: expr.reachHeight,
+                            active: expr.detected && expr.bodyTracked,
+                            channel: ch)
+            dispatchMapping("arm-spread", target: mapping.armSpreadCC,
+                            value: expr.armSpread,
+                            active: expr.detected && expr.bodyTracked,
+                            channel: ch)
+            dispatchMapping("horizontal", target: mapping.horizontalCC,
+                            value: 0.5 + 0.5 * expr.horizontalPos,
+                            active: expr.detected && expr.bodyTracked,
                             channel: ch)
             let lidarActive = lidarMotion > 0.02 && mode != .theremin && mode != .dualHandTheremin
             dispatchMapping("lidar-motion", target: mapping.lidarMotionCC,

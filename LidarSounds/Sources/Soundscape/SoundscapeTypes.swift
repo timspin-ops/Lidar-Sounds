@@ -227,6 +227,7 @@ enum ArpPattern: String, CaseIterable, Identifiable, Sendable {
 
 struct ArpeggiatorConfig: Equatable, Sendable {
     var enabled: Bool = false
+    var interplayEnabled: Bool = false
     var pattern: ArpPattern = .shimmer
     var bpm: Float = 112.0
     var engine: SynthEngineType = .analogSynth
@@ -813,14 +814,14 @@ struct HandChannelConfig: Identifiable, Equatable, Sendable {
     var chordDegree: Int
 
     static let defaultChannels: [HandChannelConfig] = [
-        HandChannelConfig(id: 0, name: "Ch 1 · Deep Pad", engine: .ambientPad, enabled: true, volume: 0.78, octaveOffset: -1, chordDegree: 0),
-        HandChannelConfig(id: 1, name: "Ch 2 · Vocal Choir", engine: .choir, enabled: true, volume: 0.76, octaveOffset: 0, chordDegree: 1),
-        HandChannelConfig(id: 2, name: "Ch 3 · Melodic Lead", engine: .wavetable, enabled: true, volume: 0.82, octaveOffset: 0, chordDegree: 2),
-        HandChannelConfig(id: 3, name: "Ch 4 · Sparkle Bells", engine: .granularSynth, enabled: true, volume: 0.72, octaveOffset: 1, chordDegree: 4)
+        HandChannelConfig(id: 0, name: "CH 1 · PAD", engine: .ambientPad, enabled: true, volume: 0.78, octaveOffset: -1, chordDegree: 0),
+        HandChannelConfig(id: 1, name: "CH 2 · VOICE", engine: .choir, enabled: true, volume: 0.76, octaveOffset: 0, chordDegree: 1),
+        HandChannelConfig(id: 2, name: "CH 3 · LEAD", engine: .wavetable, enabled: true, volume: 0.82, octaveOffset: 0, chordDegree: 2),
+        HandChannelConfig(id: 3, name: "CH 4 · BELLS", engine: .granularSynth, enabled: true, volume: 0.72, octaveOffset: 1, chordDegree: 4)
     ]
 }
 
-enum GestureEffectTarget: String, CaseIterable, Identifiable, Sendable {
+enum GestureEffectTarget: String, CaseIterable, Identifiable, Hashable, Sendable {
     case off = "Off"
     case pitch = "Pitch / Frequency"
     case filterCutoff = "Filter Cutoff"
@@ -847,9 +848,13 @@ struct GestureMappingConfig: Equatable, Sendable {
     // Face gesture mappings
     var mouthOpenTarget: GestureEffectTarget = .filterCutoff
     var smileTarget: GestureEffectTarget = .echo
+    var frownTarget: GestureEffectTarget = .reverb
     var browRaiseTarget: GestureEffectTarget = .reverb
     var headTiltTarget: GestureEffectTarget = .pitch
     var eyeOpennessTarget: GestureEffectTarget = .off
+    var reachTarget: GestureEffectTarget = .pitch
+    var armSpreadTarget: GestureEffectTarget = .filterCutoff
+    var horizontalTarget: GestureEffectTarget = .off
 }
 
 struct FaceCalibrationConfig: Equatable, Sendable {

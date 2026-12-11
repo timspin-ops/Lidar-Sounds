@@ -49,8 +49,8 @@ final class HandThereminTracker {
         maxHandCount: Int = 4,
         isFrontCamera: Bool = false,
         maxRangeMeters: Float = 0.97,
-        holdWhenLost: Bool = true,
-        smoothingRetention: Float = 0.60
+        holdWhenLost: Bool = false,
+        smoothingRetention: Float = 0.82
     ) {
         stateLock.lock()
         if isProcessingVision
@@ -203,22 +203,25 @@ final class HandThereminTracker {
                 self.slotLastSeen[slot] = timestamp
             }
 
-            // Hold the last playable value after brief tracking loss to avoid abrupt note drops.
+            // Allow a short optional grace period, then release lost hands completely.
             for s in 0..<4 where !usedSlots.contains(s) {
-                if self.slotStates[s].detected && (timestamp - self.slotLastSeen[s]) > 0.22 {
-                    if holdWhenLost {
+                let lostFor = timestamp - self.slotLastSeen[s]
+                if self.slotStates[s].detected && lostFor > 0.22 {
+                    if holdWhenLost && lostFor <= 0.75 {
                         self.slotStates[s].isOutOfRange = true
                     } else {
                         self.slotStates[s].velocity = 0
                         self.slotStates[s].acceleration = 0
                         self.slotStates[s].detected = false
+                        self.slotStates[s].isOutOfRange = false
                     }
                 }
             }
 
             let activeHands = self.slotStates.filter { $0.detected }
             if activeHands.isEmpty {
-                self.latestSnapshot = HandTrackingSnapshot()
+                let heldHands = self.slotStates.filter(\.isOutOfRange)
+                self.latestSnapshot = HandTrackingSnapshot(hands: heldHands)
                 return
             }
 
@@ -506,10 +509,13 @@ final class HandThereminTracker {
         let retention = max(0, min(0.95, smoothingRetention))
         let alpha = 1 - retention
         let posAlpha = alpha
-        let depthAlpha = alpha
+        let depthAlpha = alpha * 0.55
 
         let smoothedPos = previous.screenPosition * (1 - posAlpha) + raw.screenPosition * posAlpha
-        let smoothedDepth = previous.distanceMeters * (1 - depthAlpha) + raw.distanceMeters * depthAlpha
+        let depthDelta = raw.distanceMeters - previous.distanceMeters
+        let smoothedDepth = abs(depthDelta) < 0.008
+            ? previous.distanceMeters
+            : previous.distanceMeters * (1 - depthAlpha) + raw.distanceMeters * depthAlpha
 
         let dx = (smoothedPos.x - previous.screenPosition.x) * 1.2
         let dy = (smoothedPos.y - previous.screenPosition.y) * 1.6

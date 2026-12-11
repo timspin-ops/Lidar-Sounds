@@ -28,7 +28,7 @@ struct AuralisGuideSheet: View {
 
                     guideCard(
                         title: "2. Theremin: TrueDepth vs Rear LiDAR",
-                        subtitle: "One hand makes one tone: distance controls pitch smoothly by default (no scale snapping), and hand height controls volume. Move closer for a higher tone; adjust the range, lowest pitch, resonance, or reverse direction in Synth settings. If tracking is lost, the last note holds until tracking returns or you turn that option off."
+                        subtitle: "HAND uses one hand; HANDS lets you choose 1–4 independent sound channels. Every hand controls its own pitch with distance and level with height. Tap CAL beside the live sensor status to set the near and far playing range. Tracking-loss hold is optional and times out quickly."
                     ) {
                         Canvas { ctx, size in
                             let left = CGPoint(x: size.width * 0.28, y: size.height * 0.5)
@@ -58,7 +58,7 @@ struct AuralisGuideSheet: View {
 
                     guideCard(
                         title: "4. Gesture Mapping (Hands, Fingers & Face)",
-                        subtitle: "Open Live Mappings on the performance screen. Each source shows its live value and current destination. Tap the MIDI target or green value bar to choose Off, Note, Pitch Bend, or a MIDI CC. On the rear LiDAR, choose distance or movement as the input."
+                        subtitle: "Open Live Mappings to see expression values as colored circles. Tap a circle to choose its sound and MIDI destinations, then capture its relaxed and active range. Hand distance and spread are listed below."
                     ) {
                         Canvas { ctx, size in
                             let cols: [Color] = [.cyan, .mint, .purple, .orange]
@@ -116,7 +116,7 @@ struct AuralisGuideSheet: View {
 
                     guideCard(
                         title: "7. Modes, Stop & Live Mapping",
-                        subtitle: "Choose Front Theremin, Front Expression, Back LiDAR Scan, or Back Body Movement. Stop silences the iPhone synth and sends MIDI all-notes-off; Resume restarts output. Live Mappings shows sensor status and values; tap a green bar or MIDI target to edit its route, channel, note range, and direction."
+                        subtitle: "Choose HAND for a classic theremin or HANDS for 1–4 mapped instruments, plus FACE, BODY, or LiDAR. Stop silences the iPhone synth and sends MIDI all-notes-off; Resume restarts output. The Synth arpeggiator's Voice Interplay option staggers enabled voices with their own patterns."
                     ) {
                         HStack(spacing: 10) {
                             Label("LiDAR", systemImage: "sensor.tag.radiowaves.forward.fill")

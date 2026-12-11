@@ -434,7 +434,9 @@ final class SoundscapeTests: XCTestCase {
         )
         XCTAssertTrue(outClose.packet.voice0.active)
         XCTAssertTrue(outClose.packet.voice1.active, "Second hand should activate choir harmony layer")
-        XCTAssertGreaterThan(outClose.activeFrequencyHz, 350.0, "18cm inside 34cm 1-foot Theremin range should reach high playable pitch")
+        XCTAssertGreaterThan(outClose.packet.voice1.frequencyHz, 350.0, "18cm inside 34cm range should reach high playable pitch on its own channel")
+        XCTAssertNotEqual(outClose.packet.voice0.frequencyHz, outClose.packet.voice1.frequencyHz,
+                          "Each hand should independently control its own channel pitch")
     }
 
     func testThereminDefaultIsSmoothAndDistanceDirectionCanBeReversed() {
@@ -503,6 +505,66 @@ final class SoundscapeTests: XCTestCase {
             0.25 * 0.92 * SynthVoiceConfig.defaultVoices[0].volume,
             accuracy: 0.01
         )
+    }
+
+    func testDualHandSoundMappingSelectionsChangeTheirDestinations() {
+        var config = SoundscapeMappingBuilder.ConfigSnapshot()
+        config.mode = .dualHandTheremin
+        config.handChannelCount = 1
+        config.autoEvolveHarmony = false
+        config.harmonyEnabled = false
+        config.scale = .chromatic
+        let hand = TrackedHandState(detected: true, distanceMeters: 0.25, heightNormalized: 0.7)
+        let hands = HandTrackingSnapshot(primaryHand: hand, hands: [hand], handCount: 1)
+
+        let pitchMapped = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: hands,
+            orchestraVoices: [],
+            impulseID: 1
+        ).packet.voice0
+        config.gestureMapping.handDistanceTarget = .off
+        config.gestureMapping.handHeightTarget = .filterCutoff
+        let remapped = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: hands,
+            orchestraVoices: [],
+            impulseID: 2
+        ).packet.voice0
+
+        XCTAssertNotEqual(pitchMapped.frequencyHz, remapped.frequencyHz,
+                          "Changing the distance route from pitch should stop distance from driving pitch")
+        XCTAssertNotEqual(pitchMapped.cutoffHz, remapped.cutoffHz,
+                          "Changing the height route to filter should make height change filter cutoff")
+    }
+
+    func testHandChannelInterplayDistributesChordPatterns() {
+        var config = SoundscapeMappingBuilder.ConfigSnapshot()
+        config.mode = .dualHandTheremin
+        config.handChannelCount = 2
+        config.autoEvolveHarmony = false
+        config.arpeggiator.enabled = true
+        config.arpeggiator.interplayEnabled = true
+        config.handChannels[0].octaveOffset = 0
+        config.handChannels[1].octaveOffset = 0
+        config.handChannels[1].chordDegree = config.handChannels[0].chordDegree
+
+        let left = TrackedHandState(detected: true, screenPosition: SIMD2<Float>(0.25, 0.5), distanceMeters: 0.3, heightNormalized: 0.6)
+        let right = TrackedHandState(detected: true, screenPosition: SIMD2<Float>(0.75, 0.5), distanceMeters: 0.3, heightNormalized: 0.6)
+        let hands = HandTrackingSnapshot(primaryHand: right, secondaryHand: left, hands: [left, right], handCount: 2)
+        let interwoven = SoundscapeMappingBuilder.buildControlPacket(
+            config: config, motion: MotionAnalysisSnapshot(), hands: hands, orchestraVoices: [], sessionElapsed: 0.15, impulseID: 1
+        ).packet
+
+        config.arpeggiator.interplayEnabled = false
+        let aligned = SoundscapeMappingBuilder.buildControlPacket(
+            config: config, motion: MotionAnalysisSnapshot(), hands: hands, orchestraVoices: [], sessionElapsed: 0.15, impulseID: 2
+        ).packet
+
+        XCTAssertNotEqual(interwoven.voice0.frequencyHz, interwoven.voice1.frequencyHz)
+        XCTAssertEqual(aligned.voice0.frequencyHz, aligned.voice1.frequencyHz, accuracy: 0.01)
     }
 
     func testThereminSupportsFourVoicesAndPerVoiceArpeggiation() {
@@ -604,6 +666,7 @@ final class SoundscapeTests: XCTestCase {
     func testFourHandAutoDetectControlsFourSweepingChannelsAndFaceHarmony() {
         var cfg = SoundscapeMappingBuilder.ConfigSnapshot()
         cfg.mode = .dualHandTheremin
+        cfg.handChannelCount = 4
         cfg.useFrontTrueDepthForHands = true
         cfg.autoEvolveHarmony = true
         cfg.thereminNearMeters = 0.06
@@ -652,13 +715,27 @@ final class SoundscapeTests: XCTestCase {
         XCTAssertTrue(out.chordName.contains("maj"), "TrueDepth smile during 4-hand performance should select Major harmony")
         XCTAssertTrue(out.packet.voice0.active && out.packet.voice1.active && out.packet.voice2.active && out.packet.voice3.active,
                       "All 4 auto-detected hands must drive 4 simultaneous synth channels")
-        XCTAssertTrue(out.packet.voice4.active, "Companion chord bed voice4 should also blend beneath the 4 channels")
+        XCTAssertFalse(out.packet.voice4.active, "Hand mode should only produce the selected hand channels")
         XCTAssertEqual(out.packet.voice0.engine, .ambientPad)
         XCTAssertEqual(out.packet.voice1.engine, .choir)
         XCTAssertEqual(out.packet.voice2.engine, .wavetable)
         XCTAssertEqual(out.packet.voice3.engine, .granularSynth)
         XCTAssertLessThan(out.packet.voice0.pan, -0.35, "Left-most hand should pan left")
         XCTAssertGreaterThan(out.packet.voice3.pan, 0.35, "Right-most hand should pan right")
+
+        cfg.handChannelCount = 2
+        let twoChannelOut = SoundscapeMappingBuilder.buildControlPacket(
+            config: cfg,
+            motion: MotionAnalysisSnapshot(),
+            hands: snapshot,
+            orchestraVoices: [],
+            expression: smilingExpr,
+            sessionElapsed: 0,
+            impulseID: 8
+        )
+        XCTAssertTrue(twoChannelOut.packet.voice0.active && twoChannelOut.packet.voice1.active)
+        XCTAssertFalse(twoChannelOut.packet.voice2.active || twoChannelOut.packet.voice3.active,
+                       "The selected channel count should limit active hand instruments")
 
         let dsp = MultiVoiceSoundscapeDSP(sampleRate: 44100.0)
         dsp.updateControl(out.packet)
@@ -825,6 +902,30 @@ final class SoundscapeTests: XCTestCase {
         )
         XCTAssertTrue(out.packet.voice7.active, "Voice 7 should host the sweeping-filter arpeggiator when enabled")
         XCTAssertGreaterThan(out.packet.voice7.resonance, 0.5)
+    }
+
+    func testVoiceInterplayStaggersEnabledInstrumentPatterns() {
+        var config = SoundscapeMappingBuilder.ConfigSnapshot()
+        config.mode = .theremin
+        config.scale = .chromatic
+        config.autoEvolveHarmony = false
+        config.arpeggiator.enabled = true
+        config.arpeggiator.interplayEnabled = true
+        config.synthVoices[1].enabled = true
+
+        let hand = TrackedHandState(detected: true, distanceMeters: 0.42, heightNormalized: 0.7)
+        let output = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: HandTrackingSnapshot(primaryHand: hand, handCount: 1),
+            orchestraVoices: [],
+            sessionElapsed: 0.15,
+            impulseID: 1
+        )
+
+        XCTAssertTrue(output.packet.voice0.active && output.packet.voice1.active)
+        XCTAssertNotEqual(output.packet.voice0.frequencyHz, output.packet.voice1.frequencyHz,
+                          "Interplay should distribute different voice patterns across the chord")
     }
 
     func testEchoEffectAndDistinctSynthAuditionAndReachHeight() {
