@@ -2067,30 +2067,6 @@ struct SpatialSoundscapeView: View {
         .background(Color.mint.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private func compactSelectorLabel(title: String, value: String, tint: Color) -> some View {
-        HStack(spacing: 4) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.52))
-                    .lineLimit(1)
-                Text(value)
-                    .font(.system(size: 14, weight: .bold, design: .monospaced))
-                    .foregroundStyle(tint)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.88)
-            }
-            Image(systemName: "chevron.down")
-                .font(.system(size: 12, weight: .black))
-                .foregroundStyle(tint)
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .frame(minHeight: 44)
-        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-        .contentShape(RoundedRectangle(cornerRadius: 7))
-    }
-
     private var handCalibrationPanel: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text("Move a hand closer for NEAR and farther away for FAR. Hand depth controls pitch.")
@@ -4125,6 +4101,30 @@ private struct SoundscapeARBackground: UIViewRepresentable {
 }
 
 // MARK: - Multi-Touch Performance Overlay (1 & 2 Finger Playable Surface)
+
+private func compactSelectorLabel(title: String, value: String, tint: Color) -> some View {
+    HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.52))
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 14, weight: .bold, design: .monospaced))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.88)
+        }
+        Image(systemName: "chevron.down")
+            .font(.system(size: 12, weight: .black))
+            .foregroundStyle(tint)
+    }
+    .padding(.horizontal, 9)
+    .padding(.vertical, 7)
+    .frame(minHeight: 44)
+    .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+    .contentShape(RoundedRectangle(cornerRadius: 7))
+}
 
 private struct SelectionListButton<Value: Hashable, Label: View>: View {
     let title: String
