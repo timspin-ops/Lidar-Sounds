@@ -51,7 +51,7 @@ struct SpatialSoundscapeView: View {
                 && !engine.isUpsideDownThereminActive
             let isExpressionHUD = engine.mode == .expression && engine.showCameraFeed
             if engine.showCameraFeed && (engine.isLiDARSupported || frontActive) {
-                SoundscapeARBackground(session: engine.arSession)
+                SoundscapeARBackground(session: engine.arSession, engine: engine)
                     .ignoresSafeArea()
                     .opacity(isExpressionHUD ? 0.74 : 0.45)
             }
@@ -4088,10 +4088,13 @@ private struct ExpressionCalibrationScreen: View {
 
 private struct SoundscapeARBackground: UIViewRepresentable {
     let session: ARSession
+    let engine: SpatialSoundscapeEngine
 
     func makeUIView(context: Context) -> ARSCNView {
         let view = ARSCNView(frame: .zero)
         view.session = session
+        // Keep sensor callbacks routed to the engine after the AR view attaches the session.
+        session.delegate = engine
         view.automaticallyUpdatesLighting = false
         view.rendersMotionBlur = false
         return view

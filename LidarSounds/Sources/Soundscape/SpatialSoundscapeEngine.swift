@@ -1642,7 +1642,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         }
     }
     @Published var lastSwishDirection: Float = 0
-    @Published var tinyMovementBoost: Float = 0.8 { didSet { syncTinyBoost() } }
+    @Published var tinyMovementBoost: Float = 2.0 { didSet { syncTinyBoost() } }
     @Published var motionSmoothing: Float = 0.84 { didSet { syncConfigSnapshot() } }
     @Published var trackingSmoothing: Float = 0.82 {
         didSet {
