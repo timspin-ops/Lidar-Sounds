@@ -45,6 +45,7 @@ enum SoundscapeMappingBuilder {
         var useFrontTrueDepthGlobal: Bool = true
         var isUpsideDown: Bool = false
         var auditionEngine: SynthEngineType? = nil
+        var auditionVoiceIndex: Int = 6
         var isMuted: Bool = false
     }
 
@@ -60,6 +61,67 @@ enum SoundscapeMappingBuilder {
         var engineOverride: SynthEngineType? = nil
         var keyShiftSemitones: Int = 0
         var expressionAmount: Float = 0.5
+    }
+
+    private struct RoutedGestureChange {
+        let control: ExpressionControl
+        let target: GestureEffectTarget
+        let value: Float
+        let destination: SoundDestination
+    }
+
+    private static func applyRoutedGestureTarget(
+        _ target: GestureEffectTarget,
+        value: Float,
+        control: ExpressionControl,
+        mapping: GestureMappingConfig,
+        mod: inout GestureModState,
+        routedChanges: inout [RoutedGestureChange]
+    ) {
+        let destination = mapping.soundDestination(for: control)
+        if destination == .all {
+            applyGestureTarget(target, value: value, mod: &mod)
+        } else {
+            routedChanges.removeAll { $0.control == control }
+            routedChanges.append(RoutedGestureChange(control: control, target: target, value: value, destination: destination))
+        }
+    }
+
+    private static func applyEyeOpennessTarget(
+        _ expression: ExpressionState,
+        mapping: GestureMappingConfig,
+        mod: inout GestureModState,
+        routedChanges: inout [RoutedGestureChange]
+    ) {
+        let leftDestination = mapping.soundDestination(for: .leftEye)
+        let rightDestination = mapping.soundDestination(for: .rightEye)
+        if leftDestination == rightDestination {
+            applyRoutedGestureTarget(
+                mapping.eyeOpennessTarget,
+                value: (expression.leftEyeOpenness + expression.rightEyeOpenness) * 0.5,
+                control: .leftEye,
+                mapping: mapping,
+                mod: &mod,
+                routedChanges: &routedChanges
+            )
+        } else {
+            applyRoutedGestureTarget(
+                mapping.eyeOpennessTarget,
+                value: expression.leftEyeOpenness,
+                control: .leftEye,
+                mapping: mapping,
+                mod: &mod,
+                routedChanges: &routedChanges
+            )
+            applyRoutedGestureTarget(
+                mapping.eyeOpennessTarget,
+                value: expression.rightEyeOpenness,
+                control: .rightEye,
+                mapping: mapping,
+                mod: &mod,
+                routedChanges: &routedChanges
+            )
+        }
     }
 
     private static func applyGestureTarget(
@@ -98,6 +160,56 @@ enum SoundscapeMappingBuilder {
         }
     }
 
+    private static func applyGestureTarget(
+        _ target: GestureEffectTarget,
+        value: Float,
+        voice: inout VoiceControlTarget,
+        effects: inout AudioEffectsRack
+    ) {
+        let v = max(0, min(1, value))
+        switch target {
+        case .off:
+            break
+        case .pitch:
+            voice.frequencyHz *= powf(2.0, (v - 0.5) * 1.5)
+        case .expression:
+            voice.timbre = max(0.08, min(0.98, 0.15 + v * 0.78))
+        case .filterCutoff:
+            voice.cutoffHz = 180.0 + powf(v, 1.4) * 8200.0
+        case .volume:
+            voice.gain = max(0, min(1, voice.gain * (v * 2.0)))
+        case .resonance:
+            voice.resonance = max(0.15, min(0.84, 0.16 + v * 0.68))
+        case .echo:
+            effects.echo.amount = max(0.08, min(0.88, 0.08 + v * 0.80))
+        case .reverb:
+            effects.reverb.amount = max(0.12, min(0.92, 0.12 + v * 0.80))
+        case .vibrato:
+            voice.vibratoDepth = v * 1.35
+        case .arpSpeed:
+            break
+        case .synthEngine:
+            let pool: [SynthEngineType] = [.analogSynth, .ambientPad, .physicalModeling, .granularSynth, .drone]
+            let idx = min(pool.count - 1, max(0, Int(v * Float(pool.count) * 0.999)))
+            voice.engine = pool[idx]
+        case .musicalKey:
+            let semitones = Int(roundf(v * 11.0)) - 5
+            voice.frequencyHz = MusicalPitchMapper.midiToFrequency(
+                MusicalPitchMapper.frequencyToMIDI(voice.frequencyHz) + Float(semitones)
+            )
+        }
+    }
+
+    private static func routedArpeggiatorBPM(
+        voiceIndex: Int,
+        changes: [RoutedGestureChange]
+    ) -> Float? {
+        guard let change = changes.last(where: {
+            $0.target == .arpSpeed && $0.destination.voiceIndex == Optional(voiceIndex)
+        }) else { return nil }
+        return 55.0 + max(0, min(1, change.value)) * 135.0
+    }
+
     struct MappingOutput {
         let packet: DSPControlPacket
         let activeFrequencyHz: Float
@@ -131,6 +243,10 @@ enum SoundscapeMappingBuilder {
             let cycle = max(1, count * 2 - 2)
             let position = step % cycle
             return position < count ? position : cycle - position
+        case .counterpoint:
+            return [0, 2, 1, 3, 2, 4, 1, 3][step % 8] % count
+        case .callAndResponse:
+            return [0, 1, 3, 2, 4, 3, 1, 2][step % 8] % count
         case .shimmer:
             return [0, 2, 1, 3, 2, 0, 3, 1][step % 8] % count
         case .sparkle:
@@ -199,14 +315,16 @@ enum SoundscapeMappingBuilder {
         voiceIndex: Int,
         config: ConfigSnapshot,
         chordIntervals: [Int],
-        sessionElapsed: TimeInterval
+        sessionElapsed: TimeInterval,
+        bpmOverride: Float? = nil
     ) -> (frequencyHz: Float, gainScale: Float, stepID: UInt32?) {
         let useGlobal = config.arpeggiator.enabled
-        guard (useGlobal || voice.arpeggiatorEnabled), !chordIntervals.isEmpty else {
+            && config.arpeggiator.soundDestination.includes(voiceIndex: voiceIndex)
+        guard (useGlobal || voice.arpeggiatorEnabled || bpmOverride != nil), !chordIntervals.isEmpty else {
             return (baseFrequencyHz, 1, nil)
         }
 
-        let bpm = max(55, min(190, useGlobal ? config.arpeggiator.bpm : voice.arpeggiatorBPM))
+        let bpm = max(55, min(190, bpmOverride ?? (useGlobal ? config.arpeggiator.bpm : voice.arpeggiatorBPM)))
         let interplay = useGlobal && config.arpeggiator.interplayEnabled
         let phaseOffset = interplay ? Double(voiceIndex) * 0.5 : 0
         let exactStep = max(0, sessionElapsed * Double(bpm / 30) + phaseOffset)
@@ -220,7 +338,8 @@ enum SoundscapeMappingBuilder {
         } else {
             pattern = voice.arpeggiatorPattern
         }
-        let degree = arpDegree(for: step, pattern: pattern, count: chordIntervals.count)
+        let noteCount = useGlobal ? max(1, min(chordIntervals.count, config.arpeggiator.noteCount)) : chordIntervals.count
+        let degree = arpDegree(for: step, pattern: pattern, count: noteCount)
         let semitone = chordIntervals[degree]
         let frequencyHz = MusicalPitchMapper.midiToFrequency(
             MusicalPitchMapper.frequencyToMIDI(baseFrequencyHz) + Float(semitone)
@@ -289,6 +408,7 @@ enum SoundscapeMappingBuilder {
         var gestureEngineOverride: SynthEngineType? = nil
         var midiArpeggiatorFrequencyHz: Float?
         var midiArpeggiatorStepID: UInt32?
+        var routedGestureChanges: [RoutedGestureChange] = []
 
         switch config.mode {
         case .motionSonification:
@@ -511,18 +631,55 @@ enum SoundscapeMappingBuilder {
 
                 applyGestureTarget(config.gestureMapping.fingerCountTarget, value: fingersNorm, mod: &mod)
                 applyGestureTarget(config.gestureMapping.handSizeTarget, value: sizeNorm, mod: &mod)
-                if hands.handCount >= 2 && config.gestureMapping.twoHandSpreadTarget == .expression {
-                    applyGestureTarget(.expression, value: hands.twoHandSpread, mod: &mod)
+                if hands.handCount >= 2 {
+                    applyGestureTarget(config.gestureMapping.twoHandSpreadTarget, value: hands.twoHandSpread, mod: &mod)
                 }
 
                 if expression.detected {
-                    applyGestureTarget(config.gestureMapping.mouthOpenTarget, value: expression.mouthOpenAmount, mod: &mod)
-                    applyGestureTarget(config.gestureMapping.smileTarget, value: expression.smileAmount, mod: &mod)
-                    applyGestureTarget(config.gestureMapping.frownTarget, value: expression.frownAmount, mod: &mod)
-                    applyGestureTarget(config.gestureMapping.browRaiseTarget, value: expression.browRaiseAmount, mod: &mod)
-                    applyGestureTarget(config.gestureMapping.headTiltTarget, value: 0.5 + 0.5 * expression.headTilt, mod: &mod)
+                    applyRoutedGestureTarget(
+                        config.gestureMapping.mouthOpenTarget,
+                        value: expression.mouthOpenAmount,
+                        control: .mouth,
+                        mapping: config.gestureMapping,
+                        mod: &mod,
+                        routedChanges: &routedGestureChanges
+                    )
+                    applyRoutedGestureTarget(
+                        config.gestureMapping.smileTarget,
+                        value: expression.smileAmount,
+                        control: .smile,
+                        mapping: config.gestureMapping,
+                        mod: &mod,
+                        routedChanges: &routedGestureChanges
+                    )
+                    applyRoutedGestureTarget(
+                        config.gestureMapping.frownTarget,
+                        value: expression.frownAmount,
+                        control: .frown,
+                        mapping: config.gestureMapping,
+                        mod: &mod,
+                        routedChanges: &routedGestureChanges
+                    )
+                    let browControl: ExpressionControl = expression.leftBrowRaise >= expression.rightBrowRaise ? .leftBrow : .rightBrow
+                    applyRoutedGestureTarget(
+                        config.gestureMapping.browRaiseTarget,
+                        value: expression.browRaiseAmount,
+                        control: browControl,
+                        mapping: config.gestureMapping,
+                        mod: &mod,
+                        routedChanges: &routedGestureChanges
+                    )
+                    let tiltControl: ExpressionControl = expression.headTilt < 0 ? .headTiltLeft : .headTiltRight
+                    applyRoutedGestureTarget(
+                        config.gestureMapping.headTiltTarget,
+                        value: 0.5 + 0.5 * expression.headTilt,
+                        control: tiltControl,
+                        mapping: config.gestureMapping,
+                        mod: &mod,
+                        routedChanges: &routedGestureChanges
+                    )
                     if expression.eyesTracked {
-                        applyGestureTarget(config.gestureMapping.eyeOpennessTarget, value: expression.eyeOpenness, mod: &mod)
+                        applyEyeOpennessTarget(expression, mapping: config.gestureMapping, mod: &mod, routedChanges: &routedGestureChanges)
                     }
                 }
 
@@ -581,11 +738,13 @@ enum SoundscapeMappingBuilder {
                     var stepID: UInt32?
 
                     let useGlobalArpeggiator = config.arpeggiator.enabled
+                        && config.arpeggiator.soundDestination.includes(voiceIndex: voiceIndex)
                     let useInterplay = useGlobalArpeggiator && config.arpeggiator.interplayEnabled
-                    if (voiceConfig.arpeggiatorEnabled || useGlobalArpeggiator) && !chordIntervals.isEmpty {
-                        let requestedBPM = useGlobalArpeggiator
-                            ? config.arpeggiator.bpm
-                            : voiceConfig.arpeggiatorBPM
+                    let mappedBPM = routedArpeggiatorBPM(voiceIndex: voiceIndex, changes: routedGestureChanges)
+                        ?? gestureArpSpeedNorm.map { 65.0 + $0 * 115.0 }
+                    if (voiceConfig.arpeggiatorEnabled || useGlobalArpeggiator || mappedBPM != nil) && !chordIntervals.isEmpty {
+                        let requestedBPM = mappedBPM
+                            ?? (useGlobalArpeggiator ? config.arpeggiator.bpm : voiceConfig.arpeggiatorBPM)
                         let bpm = max(55, min(190, requestedBPM))
                         let phaseOffset = useInterplay ? Double(voiceIndex) * 0.5 : 0
                         let exactStep = max(0, sessionElapsed * Double(bpm / 30) + phaseOffset)
@@ -600,7 +759,8 @@ enum SoundscapeMappingBuilder {
                         } else {
                             pattern = voiceConfig.arpeggiatorPattern
                         }
-                        let arpDegree = arpDegree(for: step, pattern: pattern, count: chordIntervals.count)
+                        let noteCount = useGlobalArpeggiator ? max(1, min(chordIntervals.count, config.arpeggiator.noteCount)) : chordIntervals.count
+                        let arpDegree = arpDegree(for: step, pattern: pattern, count: noteCount)
                         let interval = config.harmonyEnabled ? chordIntervals[arpDegree] : 0
                         frequencyHz = MusicalPitchMapper.midiToFrequency(
                             baseMidi + Float(interval + octaveOffset * 12)
@@ -669,17 +829,54 @@ enum SoundscapeMappingBuilder {
                     echoAmt: packet.effects.echo.amount,
                     reverbAmt: packet.effects.reverb.amount
                 )
-                if xSorted.count > 1 && config.gestureMapping.twoHandSpreadTarget == .expression {
-                    applyGestureTarget(.expression, value: spreadNorm, mod: &mod)
+                if xSorted.count > 1 {
+                    applyGestureTarget(config.gestureMapping.twoHandSpreadTarget, value: spreadNorm, mod: &mod)
                 }
                 if expression.detected {
-                    applyGestureTarget(config.gestureMapping.mouthOpenTarget, value: expression.mouthOpenAmount, mod: &mod)
-                    applyGestureTarget(config.gestureMapping.smileTarget, value: expression.smileAmount, mod: &mod)
-                    applyGestureTarget(config.gestureMapping.frownTarget, value: expression.frownAmount, mod: &mod)
-                    applyGestureTarget(config.gestureMapping.browRaiseTarget, value: expression.browRaiseAmount, mod: &mod)
-                    applyGestureTarget(config.gestureMapping.headTiltTarget, value: 0.5 + 0.5 * expression.headTilt, mod: &mod)
+                    applyRoutedGestureTarget(
+                        config.gestureMapping.mouthOpenTarget,
+                        value: expression.mouthOpenAmount,
+                        control: .mouth,
+                        mapping: config.gestureMapping,
+                        mod: &mod,
+                        routedChanges: &routedGestureChanges
+                    )
+                    applyRoutedGestureTarget(
+                        config.gestureMapping.smileTarget,
+                        value: expression.smileAmount,
+                        control: .smile,
+                        mapping: config.gestureMapping,
+                        mod: &mod,
+                        routedChanges: &routedGestureChanges
+                    )
+                    applyRoutedGestureTarget(
+                        config.gestureMapping.frownTarget,
+                        value: expression.frownAmount,
+                        control: .frown,
+                        mapping: config.gestureMapping,
+                        mod: &mod,
+                        routedChanges: &routedGestureChanges
+                    )
+                    let browControl: ExpressionControl = expression.leftBrowRaise >= expression.rightBrowRaise ? .leftBrow : .rightBrow
+                    applyRoutedGestureTarget(
+                        config.gestureMapping.browRaiseTarget,
+                        value: expression.browRaiseAmount,
+                        control: browControl,
+                        mapping: config.gestureMapping,
+                        mod: &mod,
+                        routedChanges: &routedGestureChanges
+                    )
+                    let tiltControl: ExpressionControl = expression.headTilt < 0 ? .headTiltLeft : .headTiltRight
+                    applyRoutedGestureTarget(
+                        config.gestureMapping.headTiltTarget,
+                        value: 0.5 + 0.5 * expression.headTilt,
+                        control: tiltControl,
+                        mapping: config.gestureMapping,
+                        mod: &mod,
+                        routedChanges: &routedGestureChanges
+                    )
                     if expression.eyesTracked {
-                        applyGestureTarget(config.gestureMapping.eyeOpennessTarget, value: expression.eyeOpenness, mod: &mod)
+                        applyEyeOpennessTarget(expression, mapping: config.gestureMapping, mod: &mod, routedChanges: &routedGestureChanges)
                     }
                 }
                 packet.effects.echo.amount = mod.echoAmt
@@ -713,16 +910,22 @@ enum SoundscapeMappingBuilder {
                 let chordIntervals = chord.chordIntervals
                 let degree = min(max(0, channel.chordDegree), max(0, chordIntervals.count - 1))
                 var chordOffset = config.harmonyEnabled && !chordIntervals.isEmpty ? chordIntervals[degree] : 0
-                if config.arpeggiator.enabled && !chordIntervals.isEmpty {
+                let useGlobalArpeggiator = config.arpeggiator.enabled
+                    && config.arpeggiator.soundDestination.includes(voiceIndex: channelIndex)
+                let requestedBPM = routedArpeggiatorBPM(voiceIndex: channelIndex, changes: routedGestureChanges)
+                    ?? gestureArpSpeedNorm.map { 65.0 + $0 * 115.0 }
+                if (useGlobalArpeggiator || requestedBPM != nil) && !chordIntervals.isEmpty {
                     let patterns = ArpPattern.allCases
-                    let bpm = max(55, min(190, config.arpeggiator.bpm))
-                    let patternIndex = config.arpeggiator.interplayEnabled ? channelIndex : 0
-                    let phaseOffset = config.arpeggiator.interplayEnabled ? Double(channelIndex) * 0.5 : 0
+                    let bpm = max(55, min(190, requestedBPM ?? config.arpeggiator.bpm))
+                    let useInterplay = useGlobalArpeggiator && config.arpeggiator.interplayEnabled
+                    let patternIndex = useInterplay ? channelIndex : 0
+                    let phaseOffset = useInterplay ? Double(channelIndex) * 0.5 : 0
                     let phase = Double(sessionElapsed) * Double(bpm / 30) + phaseOffset
                     let step = Int(floor(max(0, phase)))
-                    let basePattern = patterns.firstIndex(of: config.arpeggiator.pattern) ?? 0
+                    let basePattern = patterns.firstIndex(of: useGlobalArpeggiator ? config.arpeggiator.pattern : .up) ?? 0
                     let pattern = patterns[(basePattern + patternIndex) % patterns.count]
-                    let arpDegree = arpDegree(for: step, pattern: pattern, count: chordIntervals.count)
+                    let noteCount = useGlobalArpeggiator ? max(1, min(chordIntervals.count, config.arpeggiator.noteCount)) : chordIntervals.count
+                    let arpDegree = arpDegree(for: step, pattern: pattern, count: noteCount)
                     chordOffset = chordIntervals[arpDegree]
                 }
                 let frequency = MusicalPitchMapper.midiToFrequency(
@@ -893,22 +1096,80 @@ enum SoundscapeMappingBuilder {
             )
 
             if activeExpr.detected && activeExpr.source == .frontTrueDepth {
-                applyGestureTarget(config.gestureMapping.mouthOpenTarget, value: mouth, mod: &mod)
-                applyGestureTarget(config.gestureMapping.smileTarget, value: smile, mod: &mod)
-                applyGestureTarget(config.gestureMapping.frownTarget, value: frown, mod: &mod)
-                applyGestureTarget(config.gestureMapping.browRaiseTarget, value: brow, mod: &mod)
-                applyGestureTarget(config.gestureMapping.headTiltTarget, value: 0.5 + 0.5 * activeExpr.headTilt, mod: &mod)
+                applyRoutedGestureTarget(
+                    config.gestureMapping.mouthOpenTarget,
+                    value: mouth,
+                    control: .mouth,
+                    mapping: config.gestureMapping,
+                    mod: &mod,
+                    routedChanges: &routedGestureChanges
+                )
+                applyRoutedGestureTarget(
+                    config.gestureMapping.smileTarget,
+                    value: smile,
+                    control: .smile,
+                    mapping: config.gestureMapping,
+                    mod: &mod,
+                    routedChanges: &routedGestureChanges
+                )
+                applyRoutedGestureTarget(
+                    config.gestureMapping.frownTarget,
+                    value: frown,
+                    control: .frown,
+                    mapping: config.gestureMapping,
+                    mod: &mod,
+                    routedChanges: &routedGestureChanges
+                )
+                let browControl: ExpressionControl = activeExpr.leftBrowRaise >= activeExpr.rightBrowRaise ? .leftBrow : .rightBrow
+                applyRoutedGestureTarget(
+                    config.gestureMapping.browRaiseTarget,
+                    value: brow,
+                    control: browControl,
+                    mapping: config.gestureMapping,
+                    mod: &mod,
+                    routedChanges: &routedGestureChanges
+                )
+                let tiltControl: ExpressionControl = activeExpr.headTilt < 0 ? .headTiltLeft : .headTiltRight
+                applyRoutedGestureTarget(
+                    config.gestureMapping.headTiltTarget,
+                    value: 0.5 + 0.5 * activeExpr.headTilt,
+                    control: tiltControl,
+                    mapping: config.gestureMapping,
+                    mod: &mod,
+                    routedChanges: &routedGestureChanges
+                )
                 if activeExpr.eyesTracked {
-                    applyGestureTarget(config.gestureMapping.eyeOpennessTarget, value: activeExpr.eyeOpenness, mod: &mod)
+                    applyEyeOpennessTarget(activeExpr, mapping: config.gestureMapping, mod: &mod, routedChanges: &routedGestureChanges)
                 }
             }
             if activeExpr.detected && activeExpr.source == .rearPerson && activeExpr.eyesTracked {
-                applyGestureTarget(config.gestureMapping.eyeOpennessTarget, value: activeExpr.eyeOpenness, mod: &mod)
+                applyEyeOpennessTarget(activeExpr, mapping: config.gestureMapping, mod: &mod, routedChanges: &routedGestureChanges)
             }
             if activeExpr.detected && activeExpr.source == .rearPerson {
-                applyGestureTarget(config.gestureMapping.reachTarget, value: reach, mod: &mod)
-                applyGestureTarget(config.gestureMapping.armSpreadTarget, value: activeExpr.armSpread, mod: &mod)
-                applyGestureTarget(config.gestureMapping.horizontalTarget, value: horizNorm, mod: &mod)
+                applyRoutedGestureTarget(
+                    config.gestureMapping.reachTarget,
+                    value: reach,
+                    control: .reach,
+                    mapping: config.gestureMapping,
+                    mod: &mod,
+                    routedChanges: &routedGestureChanges
+                )
+                applyRoutedGestureTarget(
+                    config.gestureMapping.armSpreadTarget,
+                    value: activeExpr.armSpread,
+                    control: .armSpread,
+                    mapping: config.gestureMapping,
+                    mod: &mod,
+                    routedChanges: &routedGestureChanges
+                )
+                applyRoutedGestureTarget(
+                    config.gestureMapping.horizontalTarget,
+                    value: horizNorm,
+                    control: .horizontal,
+                    mapping: config.gestureMapping,
+                    mod: &mod,
+                    routedChanges: &routedGestureChanges
+                )
             }
             if hands.primaryHand.detected {
                 let h = hands.primaryHand
@@ -942,7 +1203,9 @@ enum SoundscapeMappingBuilder {
                 voiceIndex: 0,
                 config: config,
                 chordIntervals: chord.chordIntervals,
-                sessionElapsed: sessionElapsed
+                sessionElapsed: sessionElapsed,
+                bpmOverride: routedArpeggiatorBPM(voiceIndex: 0, changes: routedGestureChanges)
+                    ?? gestureArpSpeedNorm.map { 65.0 + $0 * 115.0 }
             )
             v0.frequencyHz = voice0Arp.frequencyHz
             v0.gain = min(0.65, max(0, mod.gain * 0.58 * voice0Config.volume)) * voice0Arp.gainScale
@@ -974,7 +1237,9 @@ enum SoundscapeMappingBuilder {
                 voiceIndex: 1,
                 config: config,
                 chordIntervals: chord.chordIntervals,
-                sessionElapsed: sessionElapsed
+                sessionElapsed: sessionElapsed,
+                bpmOverride: routedArpeggiatorBPM(voiceIndex: 1, changes: routedGestureChanges)
+                    ?? gestureArpSpeedNorm.map { 65.0 + $0 * 115.0 }
             )
             v1.frequencyHz = voice1Arp.frequencyHz
             v1.gain = mod.gain * voice1Config.volume * voice1Arp.gainScale
@@ -1020,7 +1285,9 @@ enum SoundscapeMappingBuilder {
                     voiceIndex: 2,
                     config: config,
                     chordIntervals: chord.chordIntervals,
-                    sessionElapsed: sessionElapsed
+                    sessionElapsed: sessionElapsed,
+                    bpmOverride: routedArpeggiatorBPM(voiceIndex: 2, changes: routedGestureChanges)
+                        ?? gestureArpSpeedNorm.map { 65.0 + $0 * 115.0 }
                 )
                 v2.frequencyHz = voice2Arp.frequencyHz
                 v2.gain = min(0.42, mod.gain) * voice2Config.volume * voice2Arp.gainScale
@@ -1060,7 +1327,9 @@ enum SoundscapeMappingBuilder {
                     voiceIndex: 3,
                     config: config,
                     chordIntervals: chord.chordIntervals,
-                    sessionElapsed: sessionElapsed
+                    sessionElapsed: sessionElapsed,
+                    bpmOverride: routedArpeggiatorBPM(voiceIndex: 3, changes: routedGestureChanges)
+                        ?? gestureArpSpeedNorm.map { 65.0 + $0 * 115.0 }
                 )
                 v3.frequencyHz = voice3Arp.frequencyHz
                 v3.gain = min(0.48, mod.gain) * voice3Config.volume * voice3Arp.gainScale
@@ -1105,7 +1374,16 @@ enum SoundscapeMappingBuilder {
             }
         }
 
-        // Voice 7: Resonant Frequency-Sweep Arpeggiator (active when enabled or driven by Arp Speed gesture)
+        for change in routedGestureChanges {
+            guard let voiceIndex = change.destination.voiceIndex,
+                  (0..<4).contains(voiceIndex),
+                  packet[voiceIndex].active else { continue }
+            var voice = packet[voiceIndex]
+            applyGestureTarget(change.target, value: change.value, voice: &voice, effects: &packet.effects)
+            packet[voiceIndex] = voice
+        }
+
+        // The global Magic arpeggiator uses a dedicated layer unless a single sound is selected.
         let isRawMotionOnly = (config.mode == .motionSonification && config.sonificationStyle == .rawReality)
         let arpeggiatesSelectedVoices = config.mode == .theremin
             || config.mode == .dualHandTheremin
@@ -1154,7 +1432,8 @@ enum SoundscapeMappingBuilder {
             arpVoice.releaseRate = 0.00022
             arpVoice.impulseID = arpStep.stepIndex
             arpVoice.impulseStrength = 0.85
-            packet[7] = arpVoice
+            let arpVoiceIndex = config.arpeggiator.soundDestination.voiceIndex ?? 7
+            packet[arpVoiceIndex] = arpVoice
             midiArpeggiatorFrequencyHz = arpStep.frequencyHz
             midiArpeggiatorStepID = arpStep.stepIndex
 
@@ -1163,7 +1442,19 @@ enum SoundscapeMappingBuilder {
             }
         }
         if let audEngine = config.auditionEngine {
-            let previewFreq = HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 2, octave: 4)
+            let previewVoiceIndex = (0..<DSPControlPacket.maxVoices).contains(config.auditionVoiceIndex)
+                ? config.auditionVoiceIndex
+                : 6
+            let synthVoiceConfig = config.synthVoices.first { $0.id == previewVoiceIndex }
+            let handChannelConfig = config.handChannels.first { $0.id == previewVoiceIndex }
+            let degree = synthVoiceConfig?.chordDegree ?? handChannelConfig?.chordDegree ?? 2
+            let octaveOffset = synthVoiceConfig?.octaveOffset ?? handChannelConfig?.octaveOffset ?? 0
+            let octave = 4 + octaveOffset
+            let previewFreq = HarmonicProgressionEngine.chordFrequency(
+                chord: chord,
+                degreeIndex: degree,
+                octave: octave
+            )
             var audVoice = VoiceControlTarget()
             audVoice.active = true
             audVoice.engine = audEngine
@@ -1176,7 +1467,8 @@ enum SoundscapeMappingBuilder {
             audVoice.releaseRate = 0.00018
             audVoice.impulseID = impulseID &+ 901
             audVoice.impulseStrength = 0.95
-            packet[6] = audVoice
+            packet[previewVoiceIndex] = audVoice
+            packet.isMuted = false
             if headlineFreq < 16 {
                 headlineFreq = previewFreq
             }
@@ -1209,6 +1501,7 @@ private final class SoundscapePipelineBridge: @unchecked Sendable {
     var configSnapshot = SoundscapeMappingBuilder.ConfigSnapshot()
     var auditionUntilWallTime: TimeInterval = 0
     var auditionEngine: SynthEngineType?
+    var auditionVoiceIndex: Int = 6
     var sharedTinyBoost: Float = 1.8
     var sessionStartTime: TimeInterval = Date().timeIntervalSinceReferenceDate
     var lastCameraPosition: SIMD3<Float>?
@@ -1360,6 +1653,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             if isMuted { externalOutput.allNotesOff() }
         }
     }
+    @Published private(set) var isSynthPreviewActive = false
     @Published var controllerOnly: Bool = false { didSet { syncConfigSnapshot() } }
     @Published var isAudioRunning: Bool = false
     @Published var showCameraFeed: Bool = true
@@ -1416,6 +1710,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     nonisolated let loopRecorder = AudioLoopRecorder(sampleRate: 44100.0)
     nonisolated private let bridge = SoundscapePipelineBridge(sampleRate: 44100.0)
 
+    private var synthPreviewGeneration: UInt64 = 0
     private var audioEngine: AVAudioEngine?
     private var sourceNode: AVAudioSourceNode?
     private var wavFile: AVAudioFile?
@@ -1495,7 +1790,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         let fxPool: [GestureEffectTarget] = [.filterCutoff, .pitch, .echo, .reverb, .resonance, .vibrato, .arpSpeed, .synthEngine, .musicalKey]
         gestureMapping.fingerCountTarget = fxPool.randomElement() ?? .filterCutoff
         gestureMapping.handSizeTarget = fxPool.randomElement() ?? .resonance
-        gestureMapping.twoHandSpreadTarget = .expression
+        gestureMapping.twoHandSpreadTarget = .off
         gestureMapping.mouthOpenTarget = fxPool.randomElement() ?? .filterCutoff
         gestureMapping.smileTarget = fxPool.randomElement() ?? .echo
         gestureMapping.browRaiseTarget = fxPool.randomElement() ?? .reverb
@@ -1775,6 +2070,93 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         AuralisPresetStore.save(userPresets)
     }
 
+    func setSynthVoiceEngine(id: Int, engine: SynthEngineType) {
+        updateSynthVoice(id: id) { $0.engine = engine }
+        triggerSynthAuditionPreview(engine: engine, voiceIndex: id)
+    }
+
+    func updateSynthVoice(id: Int, _ update: (inout SynthVoiceConfig) -> Void) {
+        guard let index = synthVoices.firstIndex(where: { $0.id == id }) else { return }
+        var voices = synthVoices
+        update(&voices[index])
+        synthVoices = voices
+    }
+
+    func previewSynthVoice(id: Int) {
+        guard let voice = synthVoices.first(where: { $0.id == id }) else { return }
+        triggerSynthAuditionPreview(engine: voice.engine, voiceIndex: id)
+    }
+
+    func previewHandChannel(id: Int) {
+        guard let channel = handChannels.first(where: { $0.id == id }) else { return }
+        triggerSynthAuditionPreview(engine: channel.engine, voiceIndex: id)
+    }
+
+    func setSynthVoiceGate(id: Int, control: ExpressionControl?) {
+        guard let index = synthVoices.firstIndex(where: { $0.id == id }) else { return }
+        var voices = synthVoices
+        voices[index].expressionGate = control
+        synthVoices = voices
+    }
+
+    func setHandChannelGate(id: Int, control: ExpressionControl?) {
+        guard let index = handChannels.firstIndex(where: { $0.id == id }) else { return }
+        var channels = handChannels
+        channels[index].expressionGate = control
+        handChannels = channels
+    }
+
+    func setHandChannelEngine(id: Int, engine: SynthEngineType) {
+        updateHandChannel(id: id) { $0.engine = engine }
+        triggerSynthAuditionPreview(engine: engine, voiceIndex: id)
+    }
+
+    func updateHandChannel(id: Int, _ update: (inout HandChannelConfig) -> Void) {
+        guard let index = handChannels.firstIndex(where: { $0.id == id }) else { return }
+        var channels = handChannels
+        update(&channels[index])
+        handChannels = channels
+    }
+
+    func setGestureTarget(_ target: GestureEffectTarget, for control: ExpressionControl) {
+        var mapping = gestureMapping
+        switch control {
+        case .smile: mapping.smileTarget = target
+        case .frown: mapping.frownTarget = target
+        case .mouth: mapping.mouthOpenTarget = target
+        case .leftBrow, .rightBrow: mapping.browRaiseTarget = target
+        case .leftEye, .rightEye: mapping.eyeOpennessTarget = target
+        case .headTiltLeft, .headTiltRight: mapping.headTiltTarget = target
+        case .reach: mapping.reachTarget = target
+        case .armSpread: mapping.armSpreadTarget = target
+        case .horizontal: mapping.horizontalTarget = target
+        }
+        gestureMapping = mapping
+    }
+
+    func setSupplementalGestureTarget(_ target: GestureEffectTarget, for id: String) {
+        var mapping = gestureMapping
+        switch id {
+        case "fingers": mapping.fingerCountTarget = target
+        case "size": mapping.handSizeTarget = target
+        case "spread": mapping.twoHandSpreadTarget = target
+        default: return
+        }
+        gestureMapping = mapping
+    }
+
+    func setGestureSoundDestination(_ destination: SoundDestination, for control: ExpressionControl) {
+        var mapping = gestureMapping
+        mapping.soundDestinations[control] = destination
+        gestureMapping = mapping
+    }
+
+    func updateArpeggiator(_ update: (inout ArpeggiatorConfig) -> Void) {
+        var config = arpeggiator
+        update(&config)
+        arpeggiator = config
+    }
+
     // MARK: - Private Sync Helpers
 
     private func syncConfigSnapshot() {
@@ -1817,6 +2199,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         bridge.lock.lock()
         let audActive = CFAbsoluteTimeGetCurrent() < bridge.auditionUntilWallTime
         snap.auditionEngine = audActive ? bridge.auditionEngine : nil
+        snap.auditionVoiceIndex = bridge.auditionVoiceIndex
         bridge.configSnapshot = snap
         bridge.lock.unlock()
 
@@ -1825,9 +2208,13 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         }
     }
 
-    private func triggerSynthAuditionPreview() {
+    private func triggerSynthAuditionPreview(engine: SynthEngineType? = nil, voiceIndex: Int = 6) {
+        synthPreviewGeneration &+= 1
+        let generation = synthPreviewGeneration
+        isSynthPreviewActive = true
         bridge.lock.lock()
-        bridge.auditionEngine = selectedEngine
+        bridge.auditionEngine = engine ?? selectedEngine
+        bridge.auditionVoiceIndex = voiceIndex
         bridge.auditionUntilWallTime = CFAbsoluteTimeGetCurrent() + 0.55
         bridge.impulseCounter &+= 1
         bridge.lock.unlock()
@@ -1835,7 +2222,9 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         pushTouchFallbackAudio()
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.58) { [weak self] in
-            self?.syncConfigSnapshot()
+            guard let self, self.synthPreviewGeneration == generation else { return }
+            self.isSynthPreviewActive = false
+            self.syncConfigSnapshot()
         }
     }
 

@@ -81,14 +81,17 @@ struct SpatialSoundscapeView: View {
 
             VStack(spacing: 7) {
                 topBar
-                interfaceSelector
                 modeSelectorBar
                 sensorContextBar
                 if engine.mode == .expression {
                     expressionStatusStrip
                 }
                 Spacer(minLength: 0)
-                instrumentConsole
+                if consoleExpanded {
+                    instrumentConsole
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                floatingGlassDock
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
@@ -984,9 +987,11 @@ struct SpatialSoundscapeView: View {
                             .font(.system(size: 9, weight: .black, design: .monospaced))
                             .tracking(0.6)
                             .foregroundStyle(.white)
-                        Text(engine.isMuted ? "OUTPUT PAUSED" : "SPATIAL INSTRUMENT")
-                            .font(.system(size: 7, weight: .bold, design: .monospaced))
-                            .foregroundStyle(engine.isMuted ? .orange : .white.opacity(0.56))
+                        Text(engine.isMuted
+                             ? (engine.isSynthPreviewActive ? "PREVIEW · OTHERWISE PAUSED" : "OUTPUT PAUSED")
+                             : "SPATIAL INSTRUMENT")
+                            .font(.system(size: 8, weight: .bold, design: .monospaced))
+                            .foregroundStyle(engine.isMuted && !engine.isSynthPreviewActive ? .orange : .white.opacity(0.68))
                     }
                 }
                 .padding(.horizontal, 10)
@@ -1237,28 +1242,6 @@ struct SpatialSoundscapeView: View {
         )
     }
 
-    private var interfaceSelector: some View {
-        HStack(spacing: 4) {
-            ForEach(ConsoleTab.allCases) { tab in
-                let active = activeTab == tab
-                Button {
-                    activeTab = tab
-                } label: {
-                    Label(tab.rawValue, systemImage: tab.iconName)
-                        .font(.system(size: 10, weight: .black, design: .monospaced))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .foregroundStyle(active ? .black : .white.opacity(0.78))
-                        .background(active ? Color.cyan : Color.white.opacity(0.07), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active ? .isSelected : [])
-            }
-        }
-        .padding(4)
-        .background(.ultraThinMaterial, in: Capsule())
-    }
-
     private var modeSelectorBar: some View {
         HStack(spacing: 5) {
             inputModeButton("HAND", detail: "FRONT", icon: "hand.raised.fill", mode: .theremin, sensor: .frontTrueDepth)
@@ -1429,6 +1412,19 @@ struct SpatialSoundscapeView: View {
                     lineWidth: 0.9
                 )
         )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24).onEnded { value in
+                if value.translation.height < -24 {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        consoleExpanded = true
+                    }
+                } else if value.translation.height > 24 {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        consoleExpanded = false
+                    }
+                }
+            }
+        )
     }
 
     private func dockButton(title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -1437,7 +1433,7 @@ struct SpatialSoundscapeView: View {
                 Image(systemName: icon)
                     .font(.system(size: 11, weight: .bold))
                 Text(title)
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
@@ -1516,11 +1512,11 @@ struct SpatialSoundscapeView: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(title)
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.75))
                 Spacer()
                 Text("\(Int((value * 100).rounded()))%")
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(color)
             }
             GeometryReader { g in
@@ -1541,6 +1537,7 @@ struct SpatialSoundscapeView: View {
     private var instrumentConsole: some View {
         ScrollView(showsIndicators: true) {
             Group {
+                consoleHandle
                 if activeTab == .synth {
                     synthInterface
                 } else {
@@ -1563,6 +1560,39 @@ struct SpatialSoundscapeView: View {
                     ),
                     lineWidth: 0.9
                 )
+        )
+    }
+
+    private var consoleHandle: some View {
+        HStack(spacing: 8) {
+            Capsule()
+                .fill(Color.white.opacity(0.42))
+                .frame(width: 34, height: 4)
+            Text(activeTab.rawValue.uppercased())
+                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.75))
+            Spacer()
+            Button {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    consoleExpanded = false
+                }
+            } label: {
+                Label("Hide", systemImage: "chevron.down")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.cyan)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(minHeight: 28)
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 18).onEnded { value in
+                if value.translation.height > 24 {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        consoleExpanded = false
+                    }
+                }
+            }
         )
     }
 
@@ -1594,14 +1624,32 @@ struct SpatialSoundscapeView: View {
             HStack(spacing: 7) {
                 Menu {
                     ForEach(MusicalScale.allCases) { scale in
-                        Button(scale.rawValue) { engine.scale = scale }
+                        Button {
+                            engine.scale = scale
+                        } label: {
+                            HStack {
+                                Text(scale.rawValue)
+                                if engine.scale == scale {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
                     }
                 } label: {
                     compactSelectorLabel(title: "SCALE", value: engine.scale.rawValue, tint: .cyan)
                 }
                 Menu {
                     ForEach(0..<MusicalPitchMapper.rootNoteNames.count, id: \.self) { note in
-                        Button(MusicalPitchMapper.rootNoteNames[note]) { engine.rootSemitone = note }
+                        Button {
+                            engine.rootSemitone = note
+                        } label: {
+                            HStack {
+                                Text(MusicalPitchMapper.rootNoteNames[note])
+                                if engine.rootSemitone == note {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
                     }
                 } label: {
                     compactSelectorLabel(
@@ -1653,17 +1701,34 @@ struct SpatialSoundscapeView: View {
                     .minimumScaleFactor(0.75)
                 Menu {
                     ForEach(SynthEngineType.allCases) { type in
-                        Button(type.shortName) { voice.engine.wrappedValue = type }
+                        Button {
+                            engine.setSynthVoiceEngine(id: voice.wrappedValue.id, engine: type)
+                        } label: {
+                            HStack {
+                                Text(type.shortName)
+                                if voice.wrappedValue.engine == type {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
                     }
                 } label: {
                     compactSelectorLabel(title: "SOUND", value: voice.wrappedValue.engine.shortName, tint: .cyan)
                 }
                 Menu {
-                    Button("ROOT") { voice.chordDegree.wrappedValue = 0 }
-                    Button("3RD") { voice.chordDegree.wrappedValue = 1 }
-                    Button("5TH") { voice.chordDegree.wrappedValue = 2 }
-                    Button("7TH") { voice.chordDegree.wrappedValue = 3 }
-                    Button("9TH") { voice.chordDegree.wrappedValue = 4 }
+                    ForEach(0..<5, id: \.self) { index in
+                        let note = ["ROOT", "3RD", "5TH", "7TH", "9TH"][index]
+                        Button {
+                            engine.updateSynthVoice(id: voice.wrappedValue.id) { $0.chordDegree = index }
+                        } label: {
+                            HStack {
+                                Text(note)
+                                if voice.wrappedValue.chordDegree == index {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
                 } label: {
                     compactSelectorLabel(
                         title: "NOTE",
@@ -1680,6 +1745,14 @@ struct SpatialSoundscapeView: View {
                     .foregroundStyle(.white.opacity(0.55))
                 Slider(value: voice.volume, in: 0...0.8)
                     .tint(.cyan)
+                Button {
+                    engine.previewSynthVoice(id: voice.wrappedValue.id)
+                } label: {
+                    Label("TEST", systemImage: "play.fill")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .foregroundStyle(.mint)
+                }
+                .buttonStyle(.plain)
                 Toggle("ARP", isOn: voice.arpeggiatorEnabled)
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .tint(.mint)
@@ -1690,7 +1763,16 @@ struct SpatialSoundscapeView: View {
                 HStack(spacing: 6) {
                     Menu {
                         ForEach(ArpPattern.allCases) { pattern in
-                            Button(pattern.rawValue) { voice.arpeggiatorPattern.wrappedValue = pattern }
+                            Button {
+                                engine.updateSynthVoice(id: voice.wrappedValue.id) { $0.arpeggiatorPattern = pattern }
+                            } label: {
+                                HStack {
+                                    Text(pattern.rawValue)
+                                    if voice.wrappedValue.arpeggiatorPattern == pattern {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
                         }
                     } label: {
                         compactSelectorLabel(
@@ -1710,14 +1792,18 @@ struct SpatialSoundscapeView: View {
             if engine.mode == .expression {
                 HStack(spacing: 6) {
                     Menu {
-                        Button("Always") { voice.expressionGate.wrappedValue = nil }
+                        Button("No gate (free run)") {
+                            engine.setSynthVoiceGate(id: voice.wrappedValue.id, control: nil)
+                        }
                         ForEach(expressionControls(for: engine.sensorSource)) { control in
-                            Button(control.rawValue) { voice.expressionGate.wrappedValue = control }
+                            Button(control.rawValue) {
+                                engine.setSynthVoiceGate(id: voice.wrappedValue.id, control: control)
+                            }
                         }
                     } label: {
                         compactSelectorLabel(
-                            title: "PLAY WHEN",
-                            value: voice.wrappedValue.expressionGate?.rawValue ?? "Always",
+                            title: "TRIGGER",
+                            value: voice.wrappedValue.expressionGate?.rawValue ?? "No gate",
                             tint: .mint
                         )
                     }
@@ -1809,7 +1895,16 @@ struct SpatialSoundscapeView: View {
                     .frame(width: 50, alignment: .leading)
                 Menu {
                     ForEach(SynthEngineType.allCases) { type in
-                        Button(type.shortName) { channel.engine.wrappedValue = type }
+                        Button {
+                            engine.setHandChannelEngine(id: channel.wrappedValue.id, engine: type)
+                        } label: {
+                            HStack {
+                                Text(type.shortName)
+                                if channel.wrappedValue.engine == type {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
                     }
                 } label: {
                     compactSelectorLabel(
@@ -1826,6 +1921,14 @@ struct SpatialSoundscapeView: View {
                     .foregroundStyle(.white.opacity(0.58))
                 Slider(value: channel.volume, in: 0...1)
                     .tint(.cyan)
+                Button {
+                    engine.previewHandChannel(id: channel.wrappedValue.id)
+                } label: {
+                    Label("TEST", systemImage: "play.fill")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .foregroundStyle(.mint)
+                }
+                .buttonStyle(.plain)
                 Text("\(Int(channel.wrappedValue.volume * 100))%")
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .foregroundStyle(.cyan)
@@ -1833,14 +1936,18 @@ struct SpatialSoundscapeView: View {
             }
             HStack(spacing: 6) {
                 Menu {
-                    Button("Always") { channel.expressionGate.wrappedValue = nil }
+                    Button("No gate (free run)") {
+                        engine.setHandChannelGate(id: channel.wrappedValue.id, control: nil)
+                    }
                     ForEach(expressionControls(for: engine.sensorSource)) { control in
-                        Button(control.rawValue) { channel.expressionGate.wrappedValue = control }
+                        Button(control.rawValue) {
+                            engine.setHandChannelGate(id: channel.wrappedValue.id, control: control)
+                        }
                     }
                 } label: {
                     compactSelectorLabel(
-                        title: "PLAY WHEN",
-                        value: channel.wrappedValue.expressionGate?.rawValue ?? "Always",
+                        title: "TRIGGER",
+                        value: channel.wrappedValue.expressionGate?.rawValue ?? "No gate",
                         tint: .mint
                     )
                 }
@@ -1870,7 +1977,16 @@ struct SpatialSoundscapeView: View {
             Spacer()
             Menu {
                 ForEach(SynthEngineType.allCases) { type in
-                    Button(type.shortName) { engine.selectedEngine = type }
+                    Button {
+                        engine.selectedEngine = type
+                    } label: {
+                        HStack {
+                            Text(type.shortName)
+                            if engine.selectedEngine == type {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
                 }
             } label: {
                 compactSelectorLabel(title: "INSTRUMENT", value: engine.selectedEngine.shortName, tint: .cyan)
@@ -1880,29 +1996,88 @@ struct SpatialSoundscapeView: View {
 
     private var magicArpeggiatorSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Toggle("MAGIC ARPEGGIATOR", isOn: $engine.arpeggiator.enabled)
+            Toggle("MAGIC ARPEGGIATOR", isOn: Binding(
+                get: { engine.arpeggiator.enabled },
+                set: { value in engine.updateArpeggiator { $0.enabled = value } }
+            ))
                 .font(.system(size: 9, weight: .black, design: .monospaced))
                 .tint(.mint)
             if engine.arpeggiator.enabled {
-                Toggle("INTERWEAVE VOICES", isOn: $engine.arpeggiator.interplayEnabled)
+                Toggle("VOICE INTERPLAY", isOn: Binding(
+                    get: { engine.arpeggiator.interplayEnabled },
+                    set: { value in engine.updateArpeggiator { $0.interplayEnabled = value } }
+                ))
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .tint(.mint)
-                Text("Each sound gets its own staggered pattern. Turn this off for a shared pattern.")
-                    .font(.system(size: 9, weight: .medium))
+                Text("On: sounds trade staggered patterns. Off: selected sounds play the same pattern together.")
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white.opacity(0.62))
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Menu {
                         ForEach(ArpPattern.allCases) { pattern in
-                            Button(pattern.rawValue) { engine.arpeggiator.pattern = pattern }
+                            Button {
+                                engine.updateArpeggiator { $0.pattern = pattern }
+                            } label: {
+                                HStack {
+                                    Text(pattern.rawValue)
+                                    if engine.arpeggiator.pattern == pattern {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
                         }
                     } label: {
                         compactSelectorLabel(title: "PATTERN", value: engine.arpeggiator.pattern.rawValue, tint: .mint)
                     }
-                    Slider(value: $engine.arpeggiator.bpm, in: 55...190)
+                    Menu {
+                        ForEach(SoundDestination.allCases) { destination in
+                            Button {
+                                engine.updateArpeggiator { $0.soundDestination = destination }
+                            } label: {
+                                HStack {
+                                    Text(destination.rawValue)
+                                    if engine.arpeggiator.soundDestination == destination {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        compactSelectorLabel(
+                            title: "SOUNDS",
+                            value: engine.arpeggiator.soundDestination.rawValue,
+                            tint: .cyan
+                        )
+                    }
+                }
+                HStack(spacing: 7) {
+                    Text("NOTES")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.58))
+                    Slider(value: Binding(
+                        get: { Double(engine.arpeggiator.noteCount) },
+                        set: { value in
+                            engine.updateArpeggiator { $0.noteCount = Int(value.rounded()) }
+                        }
+                    ), in: 1...8, step: 1)
+                        .tint(.mint)
+                    Text("\(engine.arpeggiator.noteCount)")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.mint)
+                        .frame(width: 18, alignment: .trailing)
+                    Text("BPM")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.58))
+                    Slider(value: Binding(
+                        get: { Double(engine.arpeggiator.bpm) },
+                        set: { value in
+                            engine.updateArpeggiator { $0.bpm = Float(value) }
+                        }
+                    ), in: 55...190)
                         .tint(.mint)
                     Text("\(Int(engine.arpeggiator.bpm)) BPM")
-                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
                         .foregroundStyle(.mint)
                         .lineLimit(1)
                 }
@@ -1916,11 +2091,11 @@ struct SpatialSoundscapeView: View {
         HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 7, weight: .bold, design: .monospaced))
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.52))
                     .lineLimit(1)
                 Text(value)
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundStyle(tint)
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
@@ -3437,7 +3612,16 @@ private struct MappingMonitorSheet: View {
                 if let target = soundBinding(for: row.id) {
                     Menu {
                         ForEach(GestureEffectTarget.allCases) { item in
-                            Button(item.rawValue) { target.wrappedValue = item }
+                            Button {
+                                target.wrappedValue = item
+                            } label: {
+                                HStack {
+                                    Text(item.rawValue)
+                                    if target.wrappedValue == item {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
                         }
                     } label: {
                         Text("SOUND · \(row.soundTarget)")
@@ -3456,7 +3640,16 @@ private struct MappingMonitorSheet: View {
                 Spacer(minLength: 4)
                 Menu {
                     ForEach(MIDICCTarget.allCases) { item in
-                        Button(item.label) { midiBinding(for: row.id).wrappedValue = item }
+                        Button {
+                            midiBinding(for: row.id).wrappedValue = item
+                        } label: {
+                            HStack {
+                                Text(item.label)
+                                if midiBinding(for: row.id).wrappedValue == item {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
                     }
                 } label: {
                     Text("MIDI · \(row.midiTarget.label)")
@@ -3488,44 +3681,88 @@ private struct MappingMonitorSheet: View {
 
     private func soundBinding(for id: String) -> Binding<GestureEffectTarget>? {
         switch id {
-        case "distance", "height", "spread": return nil
-        case "fingers": return Binding(get: { engine.gestureMapping.fingerCountTarget }, set: { engine.gestureMapping.fingerCountTarget = $0 })
-        case "size": return Binding(get: { engine.gestureMapping.handSizeTarget }, set: { engine.gestureMapping.handSizeTarget = $0 })
-        case "mouth": return Binding(get: { engine.gestureMapping.mouthOpenTarget }, set: { engine.gestureMapping.mouthOpenTarget = $0 })
-        case "smile": return Binding(get: { engine.gestureMapping.smileTarget }, set: { engine.gestureMapping.smileTarget = $0 })
-        case "frown": return Binding(get: { engine.gestureMapping.frownTarget }, set: { engine.gestureMapping.frownTarget = $0 })
-        case "brow-left", "brow-right": return Binding(get: { engine.gestureMapping.browRaiseTarget }, set: { engine.gestureMapping.browRaiseTarget = $0 })
-        case "tilt": return Binding(get: { engine.gestureMapping.headTiltTarget }, set: { engine.gestureMapping.headTiltTarget = $0 })
-        case "eye-left", "eye-right": return Binding(get: { engine.gestureMapping.eyeOpennessTarget }, set: { engine.gestureMapping.eyeOpennessTarget = $0 })
-        case "reach": return Binding(get: { engine.gestureMapping.reachTarget }, set: { engine.gestureMapping.reachTarget = $0 })
-        case "arm-spread": return Binding(get: { engine.gestureMapping.armSpreadTarget }, set: { engine.gestureMapping.armSpreadTarget = $0 })
-        case "horizontal": return Binding(get: { engine.gestureMapping.horizontalTarget }, set: { engine.gestureMapping.horizontalTarget = $0 })
+        case "distance", "height": return nil
+        case "spread": return Binding(get: { engine.gestureMapping.twoHandSpreadTarget }, set: { engine.setSupplementalGestureTarget($0, for: id) })
+        case "fingers": return Binding(get: { engine.gestureMapping.fingerCountTarget }, set: { engine.setSupplementalGestureTarget($0, for: id) })
+        case "size": return Binding(get: { engine.gestureMapping.handSizeTarget }, set: { engine.setSupplementalGestureTarget($0, for: id) })
+        case "mouth": return expressionSoundBinding(for: .mouth)
+        case "smile": return expressionSoundBinding(for: .smile)
+        case "frown": return expressionSoundBinding(for: .frown)
+        case "brow-left", "brow-right": return expressionSoundBinding(for: id == "brow-left" ? .leftBrow : .rightBrow)
+        case "tilt": return expressionSoundBinding(for: .headTiltRight)
+        case "eye-left", "eye-right": return expressionSoundBinding(for: id == "eye-left" ? .leftEye : .rightEye)
+        case "reach": return expressionSoundBinding(for: .reach)
+        case "arm-spread": return expressionSoundBinding(for: .armSpread)
+        case "horizontal": return expressionSoundBinding(for: .horizontal)
         default: return nil
         }
     }
 
+    private func expressionSoundBinding(for control: ExpressionControl) -> Binding<GestureEffectTarget> {
+        let currentValue: () -> GestureEffectTarget = {
+            switch control {
+            case .smile: return engine.gestureMapping.smileTarget
+            case .frown: return engine.gestureMapping.frownTarget
+            case .mouth: return engine.gestureMapping.mouthOpenTarget
+            case .leftBrow, .rightBrow: return engine.gestureMapping.browRaiseTarget
+            case .leftEye, .rightEye: return engine.gestureMapping.eyeOpennessTarget
+            case .headTiltLeft, .headTiltRight: return engine.gestureMapping.headTiltTarget
+            case .reach: return engine.gestureMapping.reachTarget
+            case .armSpread: return engine.gestureMapping.armSpreadTarget
+            case .horizontal: return engine.gestureMapping.horizontalTarget
+            }
+        }
+        return Binding(get: currentValue, set: { engine.setGestureTarget($0, for: control) })
+    }
+
     private func midiBinding(for id: String) -> Binding<MIDICCTarget> {
         switch id {
-        case "distance": return Binding(get: { output.mapping.handDistanceCC }, set: { output.mapping.handDistanceCC = $0 })
-        case "height": return Binding(get: { output.mapping.handHeightCC }, set: { output.mapping.handHeightCC = $0 })
-        case "hand-left": return Binding(get: { output.mapping.leftHandCC }, set: { output.mapping.leftHandCC = $0 })
-        case "hand-right": return Binding(get: { output.mapping.rightHandCC }, set: { output.mapping.rightHandCC = $0 })
-        case "fingers": return Binding(get: { output.mapping.fingersCC }, set: { output.mapping.fingersCC = $0 })
-        case "size": return Binding(get: { output.mapping.handSizeCC }, set: { output.mapping.handSizeCC = $0 })
-        case "spread": return Binding(get: { output.mapping.twoHandSpreadCC }, set: { output.mapping.twoHandSpreadCC = $0 })
-        case "mouth": return Binding(get: { output.mapping.mouthOpenCC }, set: { output.mapping.mouthOpenCC = $0 })
-        case "smile": return Binding(get: { output.mapping.smileCC }, set: { output.mapping.smileCC = $0 })
-        case "frown": return Binding(get: { output.mapping.frownCC }, set: { output.mapping.frownCC = $0 })
-        case "brow-left": return Binding(get: { output.mapping.leftBrowCC }, set: { output.mapping.leftBrowCC = $0 })
-        case "brow-right": return Binding(get: { output.mapping.rightBrowCC }, set: { output.mapping.rightBrowCC = $0 })
-        case "tilt": return Binding(get: { output.mapping.headTiltCC }, set: { output.mapping.headTiltCC = $0 })
-        case "eye-left": return Binding(get: { output.mapping.leftEyeCC }, set: { output.mapping.leftEyeCC = $0 })
-        case "eye-right": return Binding(get: { output.mapping.rightEyeCC }, set: { output.mapping.rightEyeCC = $0 })
-        case "reach": return Binding(get: { output.mapping.reachCC }, set: { output.mapping.reachCC = $0 })
-        case "arm-spread": return Binding(get: { output.mapping.armSpreadCC }, set: { output.mapping.armSpreadCC = $0 })
-        case "horizontal": return Binding(get: { output.mapping.horizontalCC }, set: { output.mapping.horizontalCC = $0 })
-        default: return Binding(get: { output.mapping.lidarMotionCC }, set: { output.mapping.lidarMotionCC = $0 })
+        case "distance": return Binding(get: { output.mapping.handDistanceCC }, set: { setMIDITarget($0, for: id) })
+        case "height": return Binding(get: { output.mapping.handHeightCC }, set: { setMIDITarget($0, for: id) })
+        case "hand-left": return Binding(get: { output.mapping.leftHandCC }, set: { setMIDITarget($0, for: id) })
+        case "hand-right": return Binding(get: { output.mapping.rightHandCC }, set: { setMIDITarget($0, for: id) })
+        case "fingers": return Binding(get: { output.mapping.fingersCC }, set: { setMIDITarget($0, for: id) })
+        case "size": return Binding(get: { output.mapping.handSizeCC }, set: { setMIDITarget($0, for: id) })
+        case "spread": return Binding(get: { output.mapping.twoHandSpreadCC }, set: { setMIDITarget($0, for: id) })
+        case "mouth": return Binding(get: { output.mapping.mouthOpenCC }, set: { setMIDITarget($0, for: id) })
+        case "smile": return Binding(get: { output.mapping.smileCC }, set: { setMIDITarget($0, for: id) })
+        case "frown": return Binding(get: { output.mapping.frownCC }, set: { setMIDITarget($0, for: id) })
+        case "brow-left": return Binding(get: { output.mapping.leftBrowCC }, set: { setMIDITarget($0, for: id) })
+        case "brow-right": return Binding(get: { output.mapping.rightBrowCC }, set: { setMIDITarget($0, for: id) })
+        case "tilt": return Binding(get: { output.mapping.headTiltCC }, set: { setMIDITarget($0, for: id) })
+        case "eye-left": return Binding(get: { output.mapping.leftEyeCC }, set: { setMIDITarget($0, for: id) })
+        case "eye-right": return Binding(get: { output.mapping.rightEyeCC }, set: { setMIDITarget($0, for: id) })
+        case "reach": return Binding(get: { output.mapping.reachCC }, set: { setMIDITarget($0, for: id) })
+        case "arm-spread": return Binding(get: { output.mapping.armSpreadCC }, set: { setMIDITarget($0, for: id) })
+        case "horizontal": return Binding(get: { output.mapping.horizontalCC }, set: { setMIDITarget($0, for: id) })
+        default: return Binding(get: { output.mapping.lidarMotionCC }, set: { setMIDITarget($0, for: id) })
         }
+    }
+
+    private func setMIDITarget(_ target: MIDICCTarget, for id: String) {
+        var mapping = output.mapping
+        switch id {
+        case "distance": mapping.handDistanceCC = target
+        case "height": mapping.handHeightCC = target
+        case "hand-left": mapping.leftHandCC = target
+        case "hand-right": mapping.rightHandCC = target
+        case "fingers": mapping.fingersCC = target
+        case "size": mapping.handSizeCC = target
+        case "spread": mapping.twoHandSpreadCC = target
+        case "mouth": mapping.mouthOpenCC = target
+        case "smile": mapping.smileCC = target
+        case "frown": mapping.frownCC = target
+        case "brow-left": mapping.leftBrowCC = target
+        case "brow-right": mapping.rightBrowCC = target
+        case "tilt": mapping.headTiltCC = target
+        case "eye-left": mapping.leftEyeCC = target
+        case "eye-right": mapping.rightEyeCC = target
+        case "reach": mapping.reachCC = target
+        case "arm-spread": mapping.armSpreadCC = target
+        case "horizontal": mapping.horizontalCC = target
+        default: mapping.lidarMotionCC = target
+        }
+        output.mapping = mapping
     }
 
     private func normalized(_ value: Float) -> Double {
@@ -3582,7 +3819,7 @@ private struct ExpressionCalibrationScreen: View {
                             .font(.system(size: 10, weight: .black, design: .monospaced))
                             .foregroundStyle(.cyan)
                         Text(control.rawValue)
-                            .font(.system(size: 20, weight: .bold))
+                            .font(.system(size: 18, weight: .bold))
                             .foregroundStyle(.white)
                         Text(instructions)
                             .font(.system(size: 12, weight: .regular))
@@ -3597,7 +3834,7 @@ private struct ExpressionCalibrationScreen: View {
                                 .foregroundStyle(.white.opacity(0.62))
                             Spacer()
                             Text("\(Int(currentValue * 100))%")
-                                .font(.system(size: 30, weight: .bold, design: .rounded))
+                                .font(.system(size: 24, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(inputAvailable ? .mint : .orange)
                         }
@@ -3658,20 +3895,6 @@ private struct ExpressionCalibrationScreen: View {
                         }
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundStyle(.mint)
-                        if control == .leftEye || control == .rightEye {
-                            Button {
-                                enableClosedEyeVoice()
-                            } label: {
-                                Label("VOICE 2 · PLAY ONLY WHEN CLOSED", systemImage: "music.note")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .frame(maxWidth: .infinity, minHeight: 42)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.mint)
-                            Text("Enables Voice 2 when this eye value drops below 50%.")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.65))
-                        }
                         Button("Use Default Range") {
                             var calibration = engine.faceCalibration
                             calibration.ranges.removeValue(forKey: control)
@@ -3684,16 +3907,45 @@ private struct ExpressionCalibrationScreen: View {
                     .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
 
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("SOUND AND MIDI ROUTES")
+                        Text("SOUND ROUTE")
                             .font(.system(size: 10, weight: .black, design: .monospaced))
                             .foregroundStyle(.cyan)
                         Menu {
                             ForEach(GestureEffectTarget.allCases) { target in
-                                Button(target.rawValue) { soundTarget.wrappedValue = target }
+                                Button {
+                                    soundTarget.wrappedValue = target
+                                } label: {
+                                    HStack {
+                                        Text(target.rawValue)
+                                        if soundTarget.wrappedValue == target {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
                             }
                         } label: {
                             routeButton(title: "SOUND", value: soundTarget.wrappedValue.rawValue, tint: .cyan)
                         }
+                        Menu {
+                            ForEach(SoundDestination.allCases) { destination in
+                                Button {
+                                    engine.setGestureSoundDestination(destination, for: control)
+                                } label: {
+                                    HStack {
+                                        Text(destination.rawValue)
+                                        if soundDestination == destination {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            routeButton(title: "AFFECTS", value: soundDestination.rawValue, tint: .mint)
+                        }
+                        Text("Choose one sound or all. Effects such as Echo and Reverb remain shared.")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .fixedSize(horizontal: false, vertical: true)
                         Menu {
                             ForEach(MIDICCTarget.allCases) { target in
                                 Button(target.label) { midiTarget.wrappedValue = target }
@@ -3734,8 +3986,8 @@ private struct ExpressionCalibrationScreen: View {
         case .mouth: return "Set MIN with your mouth closed, then set MAX with it open."
         case .leftBrow: return "Set MIN with your left brow relaxed, then set MAX with it raised."
         case .rightBrow: return "Set MIN with your right brow relaxed, then set MAX with it raised."
-        case .leftEye: return "Open your left eye and set MAX; close or squint and set MIN. Set a voice to Play When Left Eye is Below to trigger on closure."
-        case .rightEye: return "Open your right eye and set MAX; close or squint and set MIN. Set a voice to Play When Right Eye is Below to trigger on closure."
+        case .leftEye: return "Open your left eye and set MAX; close or squint and set MIN."
+        case .rightEye: return "Open your right eye and set MAX; close or squint and set MIN."
         case .headTiltLeft: return "Face forward and set MIN, then tilt left and set MAX."
         case .headTiltRight: return "Face forward and set MIN, then tilt right and set MAX."
         case .reach: return "Hold your arms low and set MIN, then reach overhead and set MAX."
@@ -3746,16 +3998,20 @@ private struct ExpressionCalibrationScreen: View {
 
     private var soundTarget: Binding<GestureEffectTarget> {
         switch control {
-        case .smile: return Binding(get: { engine.gestureMapping.smileTarget }, set: { engine.gestureMapping.smileTarget = $0 })
-        case .frown: return Binding(get: { engine.gestureMapping.frownTarget }, set: { engine.gestureMapping.frownTarget = $0 })
-        case .mouth: return Binding(get: { engine.gestureMapping.mouthOpenTarget }, set: { engine.gestureMapping.mouthOpenTarget = $0 })
-        case .leftBrow, .rightBrow: return Binding(get: { engine.gestureMapping.browRaiseTarget }, set: { engine.gestureMapping.browRaiseTarget = $0 })
-        case .leftEye, .rightEye: return Binding(get: { engine.gestureMapping.eyeOpennessTarget }, set: { engine.gestureMapping.eyeOpennessTarget = $0 })
-        case .headTiltLeft, .headTiltRight: return Binding(get: { engine.gestureMapping.headTiltTarget }, set: { engine.gestureMapping.headTiltTarget = $0 })
-        case .reach: return Binding(get: { engine.gestureMapping.reachTarget }, set: { engine.gestureMapping.reachTarget = $0 })
-        case .armSpread: return Binding(get: { engine.gestureMapping.armSpreadTarget }, set: { engine.gestureMapping.armSpreadTarget = $0 })
-        case .horizontal: return Binding(get: { engine.gestureMapping.horizontalTarget }, set: { engine.gestureMapping.horizontalTarget = $0 })
+        case .smile: return Binding(get: { engine.gestureMapping.smileTarget }, set: { engine.setGestureTarget($0, for: control) })
+        case .frown: return Binding(get: { engine.gestureMapping.frownTarget }, set: { engine.setGestureTarget($0, for: control) })
+        case .mouth: return Binding(get: { engine.gestureMapping.mouthOpenTarget }, set: { engine.setGestureTarget($0, for: control) })
+        case .leftBrow, .rightBrow: return Binding(get: { engine.gestureMapping.browRaiseTarget }, set: { engine.setGestureTarget($0, for: control) })
+        case .leftEye, .rightEye: return Binding(get: { engine.gestureMapping.eyeOpennessTarget }, set: { engine.setGestureTarget($0, for: control) })
+        case .headTiltLeft, .headTiltRight: return Binding(get: { engine.gestureMapping.headTiltTarget }, set: { engine.setGestureTarget($0, for: control) })
+        case .reach: return Binding(get: { engine.gestureMapping.reachTarget }, set: { engine.setGestureTarget($0, for: control) })
+        case .armSpread: return Binding(get: { engine.gestureMapping.armSpreadTarget }, set: { engine.setGestureTarget($0, for: control) })
+        case .horizontal: return Binding(get: { engine.gestureMapping.horizontalTarget }, set: { engine.setGestureTarget($0, for: control) })
         }
+    }
+
+    private var soundDestination: SoundDestination {
+        engine.gestureMapping.soundDestination(for: control)
     }
 
     private var midiTarget: Binding<MIDICCTarget> {
@@ -3876,15 +4132,6 @@ private struct ExpressionCalibrationScreen: View {
         engine.faceCalibration = calibration
     }
 
-    private func enableClosedEyeVoice() {
-        guard engine.synthVoices.indices.contains(1) else { return }
-        var voices = engine.synthVoices
-        voices[1].enabled = true
-        voices[1].expressionGate = control
-        voices[1].expressionGateWhenAbove = false
-        voices[1].expressionGateThreshold = 0.5
-        engine.synthVoices = voices
-    }
 }
 
 // MARK: - Live AR Camera Background

@@ -219,16 +219,46 @@ enum ArpPattern: String, CaseIterable, Identifiable, Sendable {
     case up = "Up"
     case down = "Down"
     case upDown = "Up/Down"
+    case counterpoint = "Counterpoint"
+    case callAndResponse = "Call & Response"
     case shimmer = "Shimmer"
     case sparkle = "Sparkle"
 
     var id: String { rawValue }
 }
 
+enum SoundDestination: String, CaseIterable, Identifiable, Sendable {
+    case all = "All sounds"
+    case sound1 = "Sound 1"
+    case sound2 = "Sound 2"
+    case sound3 = "Sound 3"
+    case sound4 = "Sound 4"
+
+    var id: String { rawValue }
+
+    var voiceIndex: Int? {
+        switch self {
+        case .all: return nil
+        case .sound1: return 0
+        case .sound2: return 1
+        case .sound3: return 2
+        case .sound4: return 3
+        }
+    }
+
+    func includes(voiceIndex: Int) -> Bool {
+        if self == .all { return true }
+        guard let destinationIndex = self.voiceIndex else { return false }
+        return destinationIndex == voiceIndex
+    }
+}
+
 struct ArpeggiatorConfig: Equatable, Sendable {
     var enabled: Bool = false
     var interplayEnabled: Bool = false
     var pattern: ArpPattern = .shimmer
+    var noteCount: Int = 5
+    var soundDestination: SoundDestination = .all
     var bpm: Float = 112.0
     var engine: SynthEngineType = .analogSynth
     var volume: Float = 0.64
@@ -291,6 +321,7 @@ enum ArpeggiatorEngine {
                 notes.append(HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: deg, octave: oct))
             }
         }
+        notes = Array(notes.prefix(max(1, min(notes.count, config.noteCount))))
         if notes.isEmpty { notes = [261.63] }
 
         let noteIdx: Int
@@ -304,6 +335,10 @@ enum ArpeggiatorEngine {
             let cycle = max(1, len * 2 - 2)
             let pos = stepInt % cycle
             noteIdx = pos < len ? pos : (cycle - pos)
+        case .counterpoint:
+            noteIdx = [0, 2, 1, 3, 2, 4, 1, 3][stepInt % 8] % len
+        case .callAndResponse:
+            noteIdx = [0, 1, 3, 2, 4, 3, 1, 2][stepInt % 8] % len
         case .shimmer:
             let pat = [0, 2, 1, 4, 2, 5, 3, 6]
             noteIdx = pat[stepInt % pat.count] % len
@@ -848,7 +883,7 @@ struct GestureMappingConfig: Equatable, Sendable {
     // Supplemental hand gestures (distance and height remain pitch and level).
     var fingerCountTarget: GestureEffectTarget = .filterCutoff
     var handSizeTarget: GestureEffectTarget = .off
-    var twoHandSpreadTarget: GestureEffectTarget = .expression
+    var twoHandSpreadTarget: GestureEffectTarget = .off
 
     // Face gesture mappings
     var mouthOpenTarget: GestureEffectTarget = .filterCutoff
@@ -860,6 +895,11 @@ struct GestureMappingConfig: Equatable, Sendable {
     var reachTarget: GestureEffectTarget = .pitch
     var armSpreadTarget: GestureEffectTarget = .filterCutoff
     var horizontalTarget: GestureEffectTarget = .filterCutoff
+    var soundDestinations: [ExpressionControl: SoundDestination] = [:]
+
+    func soundDestination(for control: ExpressionControl) -> SoundDestination {
+        soundDestinations[control] ?? .all
+    }
 }
 
 struct FaceCalibrationConfig: Equatable, Sendable {

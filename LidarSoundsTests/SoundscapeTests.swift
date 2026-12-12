@@ -621,6 +621,34 @@ final class SoundscapeTests: XCTestCase {
         XCTAssertFalse(interwoven.voice7.active, "Magic should interweave selected hand voices without adding a fifth sound")
     }
 
+    func testTwoHandSpreadIsOptInAndCanBeMappedToLevel() {
+        var config = SoundscapeMappingBuilder.ConfigSnapshot()
+        config.mode = .dualHandTheremin
+        config.handChannelCount = 2
+        config.autoEvolveHarmony = false
+        let left = TrackedHandState(detected: true, screenPosition: SIMD2<Float>(0.25, 0.5), distanceMeters: 0.3)
+        let right = TrackedHandState(detected: true, screenPosition: SIMD2<Float>(0.75, 0.5), distanceMeters: 0.3)
+        let closeHands = HandTrackingSnapshot(primaryHand: left, secondaryHand: right, hands: [left, right], handCount: 2, twoHandSpread: 0.1)
+        let wideHands = HandTrackingSnapshot(primaryHand: left, secondaryHand: right, hands: [left, right], handCount: 2, twoHandSpread: 0.9)
+
+        let defaultClose = SoundscapeMappingBuilder.buildControlPacket(
+            config: config, motion: MotionAnalysisSnapshot(), hands: closeHands, orchestraVoices: [], impulseID: 1
+        ).packet
+        let defaultWide = SoundscapeMappingBuilder.buildControlPacket(
+            config: config, motion: MotionAnalysisSnapshot(), hands: wideHands, orchestraVoices: [], impulseID: 2
+        ).packet
+        XCTAssertEqual(defaultClose.voice0.gain, defaultWide.voice0.gain, accuracy: 0.001)
+
+        config.gestureMapping.twoHandSpreadTarget = .volume
+        let mappedClose = SoundscapeMappingBuilder.buildControlPacket(
+            config: config, motion: MotionAnalysisSnapshot(), hands: closeHands, orchestraVoices: [], impulseID: 3
+        ).packet
+        let mappedWide = SoundscapeMappingBuilder.buildControlPacket(
+            config: config, motion: MotionAnalysisSnapshot(), hands: wideHands, orchestraVoices: [], impulseID: 4
+        ).packet
+        XCTAssertGreaterThan(mappedWide.voice0.gain, mappedClose.voice0.gain)
+    }
+
     func testThereminSupportsFourVoicesAndPerVoiceArpeggiation() {
         var config = SoundscapeMappingBuilder.ConfigSnapshot()
         config.mode = .theremin
@@ -718,6 +746,79 @@ final class SoundscapeTests: XCTestCase {
         XCTAssertGreaterThan(outFrown.packet.voice1.cutoffHz, outSmile.packet.voice1.cutoffHz * 2.0, "Open mouth should sweep vocal filter cutoff significantly wider")
         XCTAssertGreaterThan(outFrown.packet.voice1.gain, outSmile.packet.voice1.gain, "Open mouth should swell expression volume")
         XCTAssertTrue(outFrown.packet.voice3.active, "Frown should activate deep minor drone voice")
+    }
+
+    func testExpressionRouteAndMagicArpeggiatorCanTargetOneSound() {
+        var config = SoundscapeMappingBuilder.ConfigSnapshot()
+        config.mode = .expression
+        config.autoEvolveHarmony = false
+        config.synthVoices[2].enabled = true
+        config.gestureMapping.smileTarget = .filterCutoff
+        config.gestureMapping.soundDestinations[.smile] = .sound3
+
+        var expression = ExpressionState()
+        expression.detected = true
+        expression.faceTracked = true
+        expression.source = .frontTrueDepth
+        expression.smileAmount = 0.9
+
+        let routed = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: HandTrackingSnapshot(),
+            orchestraVoices: [],
+            expression: expression,
+            sessionElapsed: 0.05,
+            impulseID: 1
+        )
+        XCTAssertGreaterThan(routed.packet.voice2.cutoffHz, routed.packet.voice1.cutoffHz * 2)
+
+        config.arpeggiator.enabled = true
+        config.arpeggiator.pattern = .up
+        config.arpeggiator.soundDestination = .sound3
+        config.arpeggiator.noteCount = 1
+        let singleNoteFirst = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: HandTrackingSnapshot(),
+            orchestraVoices: [],
+            expression: expression,
+            sessionElapsed: 0.05,
+            impulseID: 2
+        ).packet
+        let singleNoteLater = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: HandTrackingSnapshot(),
+            orchestraVoices: [],
+            expression: expression,
+            sessionElapsed: 0.35,
+            impulseID: 3
+        ).packet
+        XCTAssertEqual(singleNoteFirst.voice2.frequencyHz, singleNoteLater.voice2.frequencyHz, accuracy: 0.01)
+
+        config.arpeggiator.noteCount = 2
+        let firstStep = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: HandTrackingSnapshot(),
+            orchestraVoices: [],
+            expression: expression,
+            sessionElapsed: 0.05,
+            impulseID: 4
+        ).packet
+        let secondStep = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: HandTrackingSnapshot(),
+            orchestraVoices: [],
+            expression: expression,
+            sessionElapsed: 0.35,
+            impulseID: 5
+        ).packet
+
+        XCTAssertEqual(firstStep.voice0.frequencyHz, secondStep.voice0.frequencyHz, accuracy: 0.01)
+        XCTAssertNotEqual(firstStep.voice2.frequencyHz, secondStep.voice2.frequencyHz)
     }
 
     func testExpressionVoicesUseIndependentSoundsGatesAndMagicArpeggiation() {
@@ -1138,5 +1239,19 @@ final class SoundscapeTests: XCTestCase {
         XCTAssertTrue(outLow.packet.voice6.active && outLow.packet.voice6.engine == .choir, "Voice 6 should host audition preview when selected")
         XCTAssertGreaterThan(outHigh.packet.voice1.frequencyHz, outLow.packet.voice1.frequencyHz * 2.5, "Reaching high vs crouch low should lift Person pitch across octaves")
         XCTAssertGreaterThan(outHigh.packet.voice1.cutoffHz, outLow.packet.voice1.cutoffHz * 2.0, "Sweeping Left->Right should sweep filter cutoff open")
+
+        cfg.auditionVoiceIndex = 2
+        cfg.isMuted = true
+        let selectedVoicePreview = SoundscapeMappingBuilder.buildControlPacket(
+            config: cfg,
+            motion: MotionAnalysisSnapshot(),
+            hands: HandTrackingSnapshot(),
+            orchestraVoices: [],
+            expression: lowReach,
+            impulseID: 3
+        )
+        XCTAssertTrue(selectedVoicePreview.packet.voice2.active)
+        XCTAssertEqual(selectedVoicePreview.packet.voice2.engine, .choir)
+        XCTAssertFalse(selectedVoicePreview.packet.isMuted, "Explicit audition should play briefly even while output is paused")
     }
 }
