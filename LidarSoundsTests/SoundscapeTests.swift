@@ -562,12 +562,11 @@ final class SoundscapeTests: XCTestCase {
         let left = TrackedHandState(detected: true, screenPosition: SIMD2<Float>(0.2, 0.5), distanceMeters: 0.3)
         let right = TrackedHandState(detected: true, screenPosition: SIMD2<Float>(0.8, 0.5), distanceMeters: 0.5)
         let hands = HandTrackingSnapshot(primaryHand: left, secondaryHand: right, hands: [left, right], handCount: 2)
-        let eyesOpen = ExpressionState(
-            detected: true,
-            faceTracked: true,
-            leftEyeOpenness: 0.9,
-            eyesTracked: true
-        )
+        var eyesOpen = ExpressionState()
+        eyesOpen.detected = true
+        eyesOpen.faceTracked = true
+        eyesOpen.leftEyeOpenness = 0.9
+        eyesOpen.eyesTracked = true
         let openOutput = SoundscapeMappingBuilder.buildControlPacket(
             config: config,
             motion: MotionAnalysisSnapshot(),
@@ -839,12 +838,11 @@ final class SoundscapeTests: XCTestCase {
         config.arpeggiator.enabled = true
         config.arpeggiator.interplayEnabled = true
 
-        var expression = ExpressionState(
-            detected: true,
-            faceTracked: true,
-            leftEyeOpenness: 0.9,
-            eyesTracked: true
-        )
+        var expression = ExpressionState()
+        expression.detected = true
+        expression.faceTracked = true
+        expression.leftEyeOpenness = 0.9
+        expression.eyesTracked = true
         let hands = HandTrackingSnapshot(
             primaryHand: TrackedHandState(detected: true, distanceMeters: 0.3, heightNormalized: 0.8),
             hands: [TrackedHandState(detected: true, distanceMeters: 0.3, heightNormalized: 0.8)],
@@ -879,6 +877,44 @@ final class SoundscapeTests: XCTestCase {
         XCTAssertFalse(closedOutput.packet.voice0.active)
         XCTAssertTrue(closedOutput.packet.voice1.active)
         XCTAssertEqual(closedOutput.packet.voice1.engine.rawValue, SynthEngineType.physicalModeling.rawValue)
+    }
+
+    func testMagicArpeggiatorOnlyRunsOnVoicesMarkedForMagic() {
+        var config = SoundscapeMappingBuilder.ConfigSnapshot()
+        config.mode = .expression
+        config.autoEvolveHarmony = false
+        config.arpeggiator.enabled = true
+        config.arpeggiator.pattern = .up
+        config.arpeggiator.noteCount = 3
+        config.arpeggiator.interplayEnabled = false
+        config.synthVoices[0].magicArpeggiatorEnabled = true
+        config.synthVoices[1].magicArpeggiatorEnabled = false
+
+        var expression = ExpressionState()
+        expression.detected = true
+        expression.faceTracked = true
+        let hands = HandTrackingSnapshot()
+        let first = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: hands,
+            orchestraVoices: [],
+            expression: expression,
+            sessionElapsed: 0.05,
+            impulseID: 1
+        ).packet
+        let later = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: hands,
+            orchestraVoices: [],
+            expression: expression,
+            sessionElapsed: 0.35,
+            impulseID: 2
+        ).packet
+
+        XCTAssertNotEqual(first.voice0.frequencyHz, later.voice0.frequencyHz)
+        XCTAssertEqual(first.voice1.frequencyHz, later.voice1.frequencyHz, accuracy: 0.01)
     }
 
     func testEyeOpennessCanBendTheDefaultFaceVoicePitch() {
@@ -976,10 +1012,10 @@ final class SoundscapeTests: XCTestCase {
         XCTAssertTrue(out.packet.voice0.active && out.packet.voice1.active && out.packet.voice2.active && out.packet.voice3.active,
                       "All 4 auto-detected hands must drive 4 simultaneous synth channels")
         XCTAssertFalse(out.packet.voice4.active, "Hand mode should only produce the selected hand channels")
-        XCTAssertEqual(out.packet.voice0.engine, .ambientPad)
-        XCTAssertEqual(out.packet.voice1.engine, .choir)
-        XCTAssertEqual(out.packet.voice2.engine, .wavetable)
-        XCTAssertEqual(out.packet.voice3.engine, .granularSynth)
+        XCTAssertEqual(out.packet.voice0.engine, SynthEngineType.ambientPad)
+        XCTAssertEqual(out.packet.voice1.engine, SynthEngineType.choir)
+        XCTAssertEqual(out.packet.voice2.engine, SynthEngineType.wavetable)
+        XCTAssertEqual(out.packet.voice3.engine, SynthEngineType.granularSynth)
         XCTAssertLessThan(out.packet.voice0.pan, -0.35, "Left-most hand should pan left")
         XCTAssertGreaterThan(out.packet.voice3.pan, 0.35, "Right-most hand should pan right")
 

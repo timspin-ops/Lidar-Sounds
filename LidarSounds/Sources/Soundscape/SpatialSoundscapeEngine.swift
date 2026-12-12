@@ -319,6 +319,7 @@ enum SoundscapeMappingBuilder {
         bpmOverride: Float? = nil
     ) -> (frequencyHz: Float, gainScale: Float, stepID: UInt32?) {
         let useGlobal = config.arpeggiator.enabled
+            && voice.magicArpeggiatorEnabled
             && config.arpeggiator.soundDestination.includes(voiceIndex: voiceIndex)
         guard (useGlobal || voice.arpeggiatorEnabled || bpmOverride != nil), !chordIntervals.isEmpty else {
             return (baseFrequencyHz, 1, nil)
@@ -738,6 +739,7 @@ enum SoundscapeMappingBuilder {
                     var stepID: UInt32?
 
                     let useGlobalArpeggiator = config.arpeggiator.enabled
+                        && voiceConfig.magicArpeggiatorEnabled
                         && config.arpeggiator.soundDestination.includes(voiceIndex: voiceIndex)
                     let useInterplay = useGlobalArpeggiator && config.arpeggiator.interplayEnabled
                     let mappedBPM = routedArpeggiatorBPM(voiceIndex: voiceIndex, changes: routedGestureChanges)
@@ -911,20 +913,25 @@ enum SoundscapeMappingBuilder {
                 let degree = min(max(0, channel.chordDegree), max(0, chordIntervals.count - 1))
                 var chordOffset = config.harmonyEnabled && !chordIntervals.isEmpty ? chordIntervals[degree] : 0
                 let useGlobalArpeggiator = config.arpeggiator.enabled
+                    && channel.magicArpeggiatorEnabled
                     && config.arpeggiator.soundDestination.includes(voiceIndex: channelIndex)
                 let requestedBPM = routedArpeggiatorBPM(voiceIndex: channelIndex, changes: routedGestureChanges)
                     ?? gestureArpSpeedNorm.map { 65.0 + $0 * 115.0 }
-                if (useGlobalArpeggiator || requestedBPM != nil) && !chordIntervals.isEmpty {
+                if (useGlobalArpeggiator || channel.arpeggiatorEnabled || requestedBPM != nil) && !chordIntervals.isEmpty {
                     let patterns = ArpPattern.allCases
-                    let bpm = max(55, min(190, requestedBPM ?? config.arpeggiator.bpm))
+                    let bpm = max(55, min(190, requestedBPM
+                        ?? (useGlobalArpeggiator ? config.arpeggiator.bpm : channel.arpeggiatorBPM)))
                     let useInterplay = useGlobalArpeggiator && config.arpeggiator.interplayEnabled
                     let patternIndex = useInterplay ? channelIndex : 0
                     let phaseOffset = useInterplay ? Double(channelIndex) * 0.5 : 0
                     let phase = Double(sessionElapsed) * Double(bpm / 30) + phaseOffset
                     let step = Int(floor(max(0, phase)))
-                    let basePattern = patterns.firstIndex(of: useGlobalArpeggiator ? config.arpeggiator.pattern : .up) ?? 0
+                    let selectedPattern = useGlobalArpeggiator ? config.arpeggiator.pattern : channel.arpeggiatorPattern
+                    let basePattern = patterns.firstIndex(of: selectedPattern) ?? 0
                     let pattern = patterns[(basePattern + patternIndex) % patterns.count]
-                    let noteCount = useGlobalArpeggiator ? max(1, min(chordIntervals.count, config.arpeggiator.noteCount)) : chordIntervals.count
+                    let noteCount = useGlobalArpeggiator
+                        ? max(1, min(chordIntervals.count, config.arpeggiator.noteCount))
+                        : chordIntervals.count
                     let arpDegree = arpDegree(for: step, pattern: pattern, count: noteCount)
                     chordOffset = chordIntervals[arpDegree]
                 }
@@ -1667,6 +1674,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         }
     }
     @Published var statusBanner: String = "Sweep or wave in space — chords & layers evolve with you"
+    @Published var trackingDiagnostic: String?
 
     // Live UI Telemetry (refreshed at 20 Hz from the real-time pipeline)
     @Published var motionSnapshot = MotionAnalysisSnapshot()
@@ -2092,6 +2100,11 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         triggerSynthAuditionPreview(engine: channel.engine, voiceIndex: id)
     }
 
+    func selectMainSynthEngine(_ engine: SynthEngineType) {
+        selectedEngine = engine
+        triggerSynthAuditionPreview(engine: engine)
+    }
+
     func setSynthVoiceGate(id: Int, control: ExpressionControl?) {
         guard let index = synthVoices.firstIndex(where: { $0.id == id }) else { return }
         var voices = synthVoices
@@ -2384,6 +2397,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
 
     private func reconfigureARSessionForCurrentMode() {
         guard isRunningSession else { return }
+        trackingDiagnostic = nil
         externalOutput.allNotesOff()
         bridge.motionAnalyzer.reset()
         bridge.expressionTracker.reset()
@@ -2612,6 +2626,48 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         bridge.lock.unlock()
         if removedFace {
             bridge.expressionTracker.markFaceLost()
+        }
+    }
+
+    nonisolated func session(_ session: ARSession, didFailWithError error: Error) {
+        let message = error.localizedDescription
+        Task { @MainActor [weak self] in
+            self?.trackingDiagnostic = "CAMERA / TRACKING ERROR · \(message)"
+        }
+    }
+
+    nonisolated func sessionWasInterrupted(_ session: ARSession) {
+        Task { @MainActor [weak self] in
+            self?.trackingDiagnostic = "CAMERA INTERRUPTED · Return to the app to resume tracking"
+        }
+    }
+
+    nonisolated func sessionInterruptionEnded(_ session: ARSession) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.trackingDiagnostic = nil
+            self.reconfigureARSessionForCurrentMode()
+        }
+    }
+
+    nonisolated func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
+        let diagnostic: String?
+        switch camera.trackingState {
+        case .normal:
+            diagnostic = nil
+        case .notAvailable:
+            diagnostic = "CAMERA TRACKING UNAVAILABLE"
+        case .limited(let reason):
+            switch reason {
+            case .initializing: diagnostic = "CAMERA STARTING · Hold still briefly"
+            case .excessiveMotion: diagnostic = "TRACKING LIMITED · Hold the device steadier"
+            case .insufficientFeatures: diagnostic = "TRACKING LIMITED · Aim at a well-lit, detailed scene"
+            case .relocalizing: diagnostic = "TRACKING LIMITED · Reacquiring the scene"
+            @unknown default: diagnostic = "CAMERA TRACKING LIMITED"
+            }
+        }
+        Task { @MainActor [weak self] in
+            self?.trackingDiagnostic = diagnostic
         }
     }
 

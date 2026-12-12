@@ -278,6 +278,7 @@ struct SynthVoiceConfig: Identifiable, Equatable, Sendable {
     var arpeggiatorEnabled: Bool
     var arpeggiatorPattern: ArpPattern
     var arpeggiatorBPM: Float
+    var magicArpeggiatorEnabled: Bool = true
     var expressionGate: ExpressionControl? = nil
     var expressionGateWhenAbove: Bool = true
     var expressionGateThreshold: Float = 0.5
@@ -850,6 +851,10 @@ struct HandChannelConfig: Identifiable, Equatable, Sendable {
     var volume: Float
     var octaveOffset: Int
     var chordDegree: Int
+    var arpeggiatorEnabled: Bool = false
+    var arpeggiatorPattern: ArpPattern = .up
+    var arpeggiatorBPM: Float = 108
+    var magicArpeggiatorEnabled: Bool = true
     var expressionGate: ExpressionControl? = nil
     var expressionGateWhenAbove: Bool = true
     var expressionGateThreshold: Float = 0.5
