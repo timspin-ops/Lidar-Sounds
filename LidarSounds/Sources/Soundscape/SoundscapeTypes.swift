@@ -254,7 +254,7 @@ struct SynthVoiceConfig: Identifiable, Equatable, Sendable {
 
     static let defaultVoices: [SynthVoiceConfig] = [
         SynthVoiceConfig(id: 0, name: "LEAD", engine: .analogSynth, enabled: true, volume: 0.42, octaveOffset: 0, chordDegree: 0, arpeggiatorEnabled: false, arpeggiatorPattern: .up, arpeggiatorBPM: 108),
-        SynthVoiceConfig(id: 1, name: "THIRD", engine: .ambientPad, enabled: false, volume: 0.22, octaveOffset: 0, chordDegree: 1, arpeggiatorEnabled: false, arpeggiatorPattern: .upDown, arpeggiatorBPM: 108),
+        SynthVoiceConfig(id: 1, name: "THIRD", engine: .ambientPad, enabled: true, volume: 0.30, octaveOffset: 0, chordDegree: 1, arpeggiatorEnabled: false, arpeggiatorPattern: .upDown, arpeggiatorBPM: 108),
         SynthVoiceConfig(id: 2, name: "FIFTH", engine: .physicalModeling, enabled: false, volume: 0.16, octaveOffset: 0, chordDegree: 2, arpeggiatorEnabled: false, arpeggiatorPattern: .shimmer, arpeggiatorBPM: 108),
         SynthVoiceConfig(id: 3, name: "SHIMMER", engine: .bell, enabled: false, volume: 0.10, octaveOffset: 1, chordDegree: 4, arpeggiatorEnabled: false, arpeggiatorPattern: .sparkle, arpeggiatorBPM: 108)
     ]
@@ -856,7 +856,7 @@ struct GestureMappingConfig: Equatable, Sendable {
     var frownTarget: GestureEffectTarget = .reverb
     var browRaiseTarget: GestureEffectTarget = .reverb
     var headTiltTarget: GestureEffectTarget = .pitch
-    var eyeOpennessTarget: GestureEffectTarget = .off
+    var eyeOpennessTarget: GestureEffectTarget = .pitch
     var reachTarget: GestureEffectTarget = .pitch
     var armSpreadTarget: GestureEffectTarget = .filterCutoff
     var horizontalTarget: GestureEffectTarget = .filterCutoff

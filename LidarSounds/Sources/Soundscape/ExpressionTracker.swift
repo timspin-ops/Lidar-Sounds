@@ -82,6 +82,12 @@ final class ExpressionTracker: @unchecked Sendable {
         return state
     }
 
+    func currentRawValue(for control: ExpressionControl) -> Float? {
+        lock.lock()
+        defer { lock.unlock() }
+        return latestRawValues[control]
+    }
+
     func markFaceLost() {
         lock.lock()
         defer { lock.unlock() }

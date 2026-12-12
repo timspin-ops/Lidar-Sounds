@@ -927,6 +927,15 @@ enum SoundscapeMappingBuilder {
             // Mirror dramatic cutoff/gain modulation onto Voice 0 pad so opening mouth sweeps the full sound
             v0.cutoffHz = max(180.0, min(8400.0, mod.cutoffHz * 0.82))
             v0.resonance = mod.resonance
+            if abs(mod.pitchBias) > 0.05 || mod.keyShiftSemitones != 0 {
+                v0.frequencyHz = MusicalPitchMapper.mapFrequency(
+                    padFreq * powf(2.0, mod.pitchBias * 0.75),
+                    scale: activeScale,
+                    rootSemitone: (activeRoot + mod.keyShiftSemitones) % 12,
+                    customPitchClasses: config.customPitchClasses,
+                    quantizeAmount: max(0.82, config.pitchQuantizeAmount)
+                )
+            }
             let voice0Arp = arpeggiatedVoice(
                 v0.frequencyHz,
                 voice: voice0Config,
@@ -1637,21 +1646,29 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     }
 
     func calibrateHandNear() {
-        guard handSnapshot.primaryHand.detected else {
+        let distances = handSnapshot.hands.filter(\.detected).map(\.distanceMeters)
+        let detectedDistances = distances.isEmpty
+            ? [handSnapshot.primaryHand, handSnapshot.secondaryHand].filter(\.detected).map(\.distanceMeters)
+            : distances
+        guard let distance = detectedDistances.min() else {
             calibrationFeedback = "Hold a hand in view before setting NEAR"
             return
         }
-        thereminNearMeters = max(0.06, handSnapshot.primaryHand.distanceMeters)
+        thereminNearMeters = max(0.06, distance)
         calibrationFeedback = String(format: "NEAR set · %.2f m", thereminNearMeters)
         statusBanner = calibrationFeedback
     }
 
     func calibrateHandFar() {
-        guard handSnapshot.primaryHand.detected else {
+        let distances = handSnapshot.hands.filter(\.detected).map(\.distanceMeters)
+        let detectedDistances = distances.isEmpty
+            ? [handSnapshot.primaryHand, handSnapshot.secondaryHand].filter(\.detected).map(\.distanceMeters)
+            : distances
+        guard let distance = detectedDistances.max() else {
             calibrationFeedback = "Hold a hand in view before setting FAR"
             return
         }
-        thereminFarMeters = max(thereminNearMeters + 0.08, handSnapshot.primaryHand.distanceMeters)
+        thereminFarMeters = max(thereminNearMeters + 0.08, distance)
         calibrationFeedback = String(format: "FAR set · %.2f m", thereminFarMeters)
         statusBanner = calibrationFeedback
     }
@@ -1664,6 +1681,10 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         faceCalibration = calibration
         calibrationFeedback = "\(control.rawValue) \(atActive ? "active" : "rest") captured"
         statusBanner = calibrationFeedback
+    }
+
+    func currentRawExpressionValue(for control: ExpressionControl) -> Float? {
+        bridge.expressionTracker.currentRawValue(for: control)
     }
 
     func cycleLoop() {

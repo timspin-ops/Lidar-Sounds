@@ -439,11 +439,12 @@ final class SoundscapeTests: XCTestCase {
                           "Each hand should independently control its own channel pitch")
     }
 
-    func testThereminDefaultIsSmoothAndDistanceDirectionCanBeReversed() {
+    func testThereminSingleVoiceRangeIsSmoothAndDistanceDirectionCanBeReversed() {
         var config = SoundscapeMappingBuilder.ConfigSnapshot()
         config.mode = .theremin
         config.autoEvolveHarmony = false
         config.scale = .chromatic
+        config.synthVoices[1].enabled = false
 
         func frequency(at distance: Float, closerRaisesPitch: Bool) -> Float {
             config.closerRaisesPitch = closerRaisesPitch
@@ -564,8 +565,8 @@ final class SoundscapeTests: XCTestCase {
         let eyesOpen = ExpressionState(
             detected: true,
             faceTracked: true,
-            eyesTracked: true,
-            leftEyeOpenness: 0.9
+            leftEyeOpenness: 0.9,
+            eyesTracked: true
         )
         let openOutput = SoundscapeMappingBuilder.buildControlPacket(
             config: config,
@@ -657,6 +658,7 @@ final class SoundscapeTests: XCTestCase {
         var cfg = SoundscapeMappingBuilder.ConfigSnapshot()
         cfg.mode = .expression
         cfg.autoEvolveHarmony = true
+        cfg.synthVoices[3].enabled = true
 
         let smilingClosed = ExpressionState(
             detected: true,
@@ -712,6 +714,7 @@ final class SoundscapeTests: XCTestCase {
 
         XCTAssertTrue(outSmile.chordName.contains("maj"), "Smiling should select a bright Major chord (\(outSmile.chordName))")
         XCTAssertTrue(outFrown.chordName.contains("m9") || outFrown.chordName.contains("m"), "Frowning should shift into Minor harmony (\(outFrown.chordName))")
+        XCTAssertTrue(outSmile.packet.voice0.active && outSmile.packet.voice1.active, "Face mode should start with two playable sounds")
         XCTAssertGreaterThan(outFrown.packet.voice1.cutoffHz, outSmile.packet.voice1.cutoffHz * 2.0, "Open mouth should sweep vocal filter cutoff significantly wider")
         XCTAssertGreaterThan(outFrown.packet.voice1.gain, outSmile.packet.voice1.gain, "Open mouth should swell expression volume")
         XCTAssertTrue(outFrown.packet.voice3.active, "Frown should activate deep minor drone voice")
@@ -738,8 +741,8 @@ final class SoundscapeTests: XCTestCase {
         var expression = ExpressionState(
             detected: true,
             faceTracked: true,
-            eyesTracked: true,
-            leftEyeOpenness: 0.9
+            leftEyeOpenness: 0.9,
+            eyesTracked: true
         )
         let hands = HandTrackingSnapshot(
             primaryHand: TrackedHandState(detected: true, distanceMeters: 0.3, heightNormalized: 0.8),
@@ -757,7 +760,7 @@ final class SoundscapeTests: XCTestCase {
         )
         XCTAssertTrue(openOutput.packet.voice0.active)
         XCTAssertFalse(openOutput.packet.voice1.active)
-        XCTAssertEqual(openOutput.packet.voice0.engine, .ambientPad)
+        XCTAssertEqual(openOutput.packet.voice0.engine.rawValue, SynthEngineType.ambientPad.rawValue)
         XCTAssertNotNil(openOutput.arpeggiatorFrequencyHz)
         XCTAssertFalse(openOutput.packet.voice7.active, "Face voices should carry Magic without adding an extra sound")
         XCTAssertFalse(openOutput.packet.voice4.active, "Face mode should not add unselected hand sounds")
@@ -774,7 +777,49 @@ final class SoundscapeTests: XCTestCase {
         )
         XCTAssertFalse(closedOutput.packet.voice0.active)
         XCTAssertTrue(closedOutput.packet.voice1.active)
-        XCTAssertEqual(closedOutput.packet.voice1.engine, .physicalModeling)
+        XCTAssertEqual(closedOutput.packet.voice1.engine.rawValue, SynthEngineType.physicalModeling.rawValue)
+    }
+
+    func testEyeOpennessCanBendTheDefaultFaceVoicePitch() {
+        var config = SoundscapeMappingBuilder.ConfigSnapshot()
+        config.mode = .expression
+        config.autoEvolveHarmony = false
+        let openEyes = ExpressionState(
+            detected: true,
+            faceTracked: true,
+            eyeOpenness: 0.9,
+            leftEyeOpenness: 0.9,
+            rightEyeOpenness: 0.9,
+            eyesTracked: true
+        )
+        let closedEyes = ExpressionState(
+            detected: true,
+            faceTracked: true,
+            eyeOpenness: 0.1,
+            leftEyeOpenness: 0.1,
+            rightEyeOpenness: 0.1,
+            eyesTracked: true
+        )
+
+        let openOutput = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: HandTrackingSnapshot(),
+            orchestraVoices: [],
+            expression: openEyes,
+            impulseID: 1
+        )
+        let closedOutput = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: HandTrackingSnapshot(),
+            orchestraVoices: [],
+            expression: closedEyes,
+            impulseID: 2
+        )
+
+        XCTAssertTrue(openOutput.packet.voice0.active && closedOutput.packet.voice0.active)
+        XCTAssertGreaterThan(openOutput.packet.voice0.frequencyHz, closedOutput.packet.voice0.frequencyHz)
     }
 
     func testFourHandAutoDetectControlsFourSweepingChannelsAndFaceHarmony() {

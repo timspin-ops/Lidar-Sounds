@@ -168,7 +168,7 @@ struct SpatialSoundscapeView: View {
                     handCalibrationPanel.padding(16)
                 }
                 .background(Color(red: 0.025, green: 0.025, blue: 0.055))
-                .navigationTitle("Hand Setup")
+                .navigationTitle("Hand Distance")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
@@ -1200,7 +1200,8 @@ struct SpatialSoundscapeView: View {
                         .background(Color.cyan.opacity(0.11), in: Capsule())
                         .overlay(Capsule().stroke(Color.cyan.opacity(0.35), lineWidth: 0.7))
                 }
-            } else if engine.mode == .expression {
+            }
+            if engine.mode == .expression {
                 Button {
                     calibratingExpression = engine.expressionMonitorControl
                 } label: {
@@ -1211,6 +1212,19 @@ struct SpatialSoundscapeView: View {
                         .padding(.vertical, 7)
                         .background(Color.cyan.opacity(0.11), in: Capsule())
                         .overlay(Capsule().stroke(Color.cyan.opacity(0.35), lineWidth: 0.7))
+                }
+                if engine.sensorSource == .rearLiDAR {
+                    Button {
+                        showHandCalibrationSheet = true
+                    } label: {
+                        Label("RANGE", systemImage: "ruler")
+                            .font(.system(size: 8, weight: .black, design: .monospaced))
+                            .foregroundStyle(.mint)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 7)
+                            .background(Color.mint.opacity(0.11), in: Capsule())
+                            .overlay(Capsule().stroke(Color.mint.opacity(0.35), lineWidth: 0.7))
+                    }
                 }
             }
         }
@@ -1609,7 +1623,7 @@ struct SpatialSoundscapeView: View {
 
             magicArpeggiatorSection
 
-            DisclosureGroup("HAND RANGE & PITCH") {
+            DisclosureGroup("CALIBRATE HAND DISTANCE") {
                 handCalibrationPanel
                     .padding(.top, 6)
             }
@@ -1923,14 +1937,16 @@ struct SpatialSoundscapeView: View {
 
     private var handCalibrationPanel: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("Move one hand to each edge of your playing range.")
-                .font(.system(size: 11, weight: .medium))
+            Text("Move a hand closer for NEAR and farther away for FAR. Hand depth controls pitch.")
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white.opacity(0.68))
+            handDistanceVisual
             HStack(spacing: 6) {
                 Button {
                     engine.calibrateHandNear()
                 } label: {
                     Label("SET NEAR", systemImage: "arrow.down.right.and.arrow.up.left")
+                        .frame(maxWidth: .infinity, minHeight: 40)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.cyan)
@@ -1938,6 +1954,7 @@ struct SpatialSoundscapeView: View {
                     engine.calibrateHandFar()
                 } label: {
                     Label("SET FAR", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .frame(maxWidth: .infinity, minHeight: 40)
                 }
                 .buttonStyle(.bordered)
                 .tint(.cyan)
@@ -1966,6 +1983,100 @@ struct SpatialSoundscapeView: View {
                     .foregroundStyle(.mint)
             }
         }
+    }
+
+    private var handDistanceVisual: some View {
+        let hands = calibrationHands
+        let markerColors: [Color] = [.cyan, .mint, .orange, .purple]
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(engine.sensorSource == .rearLiDAR ? "LIVE LIDAR DISTANCE" : "LIVE TRUEDEPTH DISTANCE")
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.7))
+                Spacer()
+                Text(hands.isEmpty ? "NO HAND" : "\(hands.count) TRACKED")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(hands.isEmpty ? .orange : .mint)
+            }
+
+            if hands.isEmpty {
+                Label("Move a hand into the camera view", systemImage: "viewfinder")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.orange)
+            } else {
+                ForEach(hands.indices, id: \.self) { index in
+                    let hand = hands[index]
+                    HStack(spacing: 7) {
+                        Circle()
+                            .fill(markerColors[index % markerColors.count])
+                            .frame(width: 9, height: 9)
+                        Text("HAND \(hand.slotIndex + 1)")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.7))
+                        Spacer()
+                        Text(String(format: "%.0f cm", hand.distanceMeters * 100))
+                            .font(.system(size: 14, weight: .black, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(markerColors[index % markerColors.count])
+                    }
+                }
+
+                GeometryReader { geometry in
+                    let width = max(geometry.size.width, 1)
+                    let near = max(0, min(1, engine.thereminNearMeters / 2))
+                    let far = max(near, min(1, engine.thereminFarMeters / 2))
+                    ZStack {
+                        Capsule()
+                            .fill(Color.white.opacity(0.12))
+                            .frame(height: 8)
+                            .position(x: width / 2, y: 17)
+                        Capsule()
+                            .fill(Color.cyan.opacity(0.65))
+                            .frame(width: max(2, CGFloat(far - near) * width), height: 8)
+                            .position(x: CGFloat((near + far) / 2) * width, y: 17)
+                        Rectangle()
+                            .fill(.white.opacity(0.8))
+                            .frame(width: 2, height: 24)
+                            .position(x: CGFloat(near) * width, y: 17)
+                        Rectangle()
+                            .fill(.white.opacity(0.8))
+                            .frame(width: 2, height: 24)
+                            .position(x: CGFloat(far) * width, y: 17)
+                        ForEach(hands.indices, id: \.self) { index in
+                            let hand = hands[index]
+                            Circle()
+                                .fill(markerColors[index % markerColors.count])
+                                .frame(width: 13, height: 13)
+                                .overlay(Circle().stroke(.black.opacity(0.7), lineWidth: 1.5))
+                                .position(
+                                    x: CGFloat(max(0, min(1, hand.distanceMeters / 2))) * width,
+                                    y: 17
+                                )
+                        }
+                    }
+                }
+                .frame(height: 36)
+
+                HStack {
+                    Text("0 m · CAMERA")
+                    Spacer()
+                    Text("2 m · FAR")
+                }
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.5))
+            }
+        }
+        .padding(11)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var calibrationHands: [TrackedHandState] {
+        let tracked = engine.handSnapshot.hands.filter(\.detected)
+        if !tracked.isEmpty {
+            return Array(tracked.prefix(4))
+        }
+        return [engine.handSnapshot.primaryHand, engine.handSnapshot.secondaryHand]
+            .filter(\.detected)
     }
 
     private var midiInterface: some View {
@@ -3439,6 +3550,10 @@ private struct ExpressionCalibrationScreen: View {
         max(0, min(1, engine.expressionState.value(for: control)))
     }
 
+    private var rawCurrentValue: Float? {
+        engine.currentRawExpressionValue(for: control).map { max(0, min(1, $0)) }
+    }
+
     private var inputAvailable: Bool {
         let state = engine.expressionState
         guard state.detected else { return false }
@@ -3501,60 +3616,68 @@ private struct ExpressionCalibrationScreen: View {
                         )
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundStyle(inputAvailable ? .mint : .orange)
+                        Text(rawCurrentValue.map { String(format: "SENSOR %.2f", $0) } ?? "SENSOR --")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.65))
                     }
                     .padding(14)
                     .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
 
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("1  CAPTURE REST")
+                        Text("SET SENSOR MIN / MAX")
                             .font(.system(size: 10, weight: .black, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.75))
-                        Button {
-                            engine.calibrateExpression(control, atActive: false)
-                        } label: {
-                            Label("Capture Rest", systemImage: "circle")
-                                .font(.system(size: 12, weight: .bold))
-                                .frame(maxWidth: .infinity, minHeight: 42)
+                        Text("Drag either handle. The white marker follows the live sensor value.")
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.68))
+                        expressionRangeBar
+                        HStack(spacing: 8) {
+                            Button("MIN = LIVE") {
+                                if let rawCurrentValue {
+                                    setRangeEndpoint(rawCurrentValue, isMinimum: true)
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.cyan)
+                            .disabled(!inputAvailable || rawCurrentValue == nil)
+                            .frame(maxWidth: .infinity)
+                            Button("MAX = LIVE") {
+                                if let rawCurrentValue {
+                                    setRangeEndpoint(rawCurrentValue, isMinimum: false)
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.mint)
+                            .disabled(!inputAvailable || rawCurrentValue == nil)
+                            .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(.cyan)
-                        .disabled(!inputAvailable)
-
-                        Text("2  MAKE THE EXPRESSION")
-                            .font(.system(size: 10, weight: .black, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.75))
-                        Button {
-                            engine.calibrateExpression(control, atActive: true)
-                        } label: {
-                            Label("Capture Active", systemImage: "scope")
-                                .font(.system(size: 12, weight: .bold))
-                                .frame(maxWidth: .infinity, minHeight: 42)
+                        HStack {
+                            Text("MIN \(Int(min(range.neutral, range.active) * 100))%")
+                            Spacer()
+                            Text("MAX \(Int(max(range.neutral, range.active) * 100))%")
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.cyan)
-                        .disabled(!inputAvailable)
-                    }
-                    .padding(14)
-                    .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
-
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("CURRENT RANGE")
-                                .font(.system(size: 9, weight: .black, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.6))
-                            Text("REST \(Int(range.neutral * 100))%   ACTIVE \(Int(range.active * 100))%")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.mint)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.mint)
+                        if control == .leftEye || control == .rightEye {
+                            Button {
+                                enableClosedEyeVoice()
+                            } label: {
+                                Label("VOICE 2 · PLAY ONLY WHEN CLOSED", systemImage: "music.note")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .frame(maxWidth: .infinity, minHeight: 42)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.mint)
+                            Text("Enables Voice 2 when this eye value drops below 50%.")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.65))
                         }
-                        Spacer()
-                        Button("Use Default") {
+                        Button("Use Default Range") {
                             var calibration = engine.faceCalibration
                             calibration.ranges.removeValue(forKey: control)
                             engine.faceCalibration = calibration
                         }
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                         .tint(.white.opacity(0.8))
                     }
                     .padding(14)
@@ -3606,18 +3729,18 @@ private struct ExpressionCalibrationScreen: View {
 
     private var instructions: String {
         switch control {
-        case .smile: return "Relax your face, capture Rest, then make a comfortable smile and capture Active."
-        case .frown: return "Relax your face, capture Rest, then make a clear frown and capture Active."
-        case .mouth: return "Close your mouth for Rest, then open it comfortably for Active."
-        case .leftBrow: return "Relax your left brow for Rest, then raise it for Active."
-        case .rightBrow: return "Relax your right brow for Rest, then raise it for Active."
-        case .leftEye: return "Keep your left eye open for Rest, then close it for Active."
-        case .rightEye: return "Keep your right eye open for Rest, then close it for Active."
-        case .headTiltLeft: return "Face forward for Rest, then tilt your head left for Active."
-        case .headTiltRight: return "Face forward for Rest, then tilt your head right for Active."
-        case .reach: return "Stand comfortably for Rest, then reach overhead for Active."
-        case .armSpread: return "Hold your arms close for Rest, then spread them for Active."
-        case .horizontal: return "Stand centered for Rest, then move toward the right side for Active."
+        case .smile: return "Set MIN with a relaxed face, then set MAX with a comfortable smile."
+        case .frown: return "Set MIN with a relaxed face, then set MAX with a clear frown."
+        case .mouth: return "Set MIN with your mouth closed, then set MAX with it open."
+        case .leftBrow: return "Set MIN with your left brow relaxed, then set MAX with it raised."
+        case .rightBrow: return "Set MIN with your right brow relaxed, then set MAX with it raised."
+        case .leftEye: return "Open your left eye and set MAX; close or squint and set MIN. Set a voice to Play When Left Eye is Below to trigger on closure."
+        case .rightEye: return "Open your right eye and set MAX; close or squint and set MIN. Set a voice to Play When Right Eye is Below to trigger on closure."
+        case .headTiltLeft: return "Face forward and set MIN, then tilt left and set MAX."
+        case .headTiltRight: return "Face forward and set MIN, then tilt right and set MAX."
+        case .reach: return "Hold your arms low and set MIN, then reach overhead and set MAX."
+        case .armSpread: return "Hold your arms close and set MIN, then spread them and set MAX."
+        case .horizontal: return "Stand at the left edge and set MIN, then move right and set MAX."
         }
     }
 
@@ -3668,6 +3791,99 @@ private struct ExpressionCalibrationScreen: View {
         }
         .padding(11)
         .background(tint.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private var expressionRangeBar: some View {
+        GeometryReader { geometry in
+            let width = max(geometry.size.width, 1)
+            let inset: CGFloat = 15
+            let usableWidth = max(1, width - inset * 2)
+            let minimum = min(range.neutral, range.active)
+            let maximum = max(range.neutral, range.active)
+            let xPosition: (Float) -> CGFloat = { inset + CGFloat($0) * usableWidth }
+            ZStack {
+                Capsule()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(width: usableWidth, height: 8)
+                    .position(x: width / 2, y: 22)
+                Capsule()
+                    .fill(LinearGradient(colors: [.cyan, .mint], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(2, CGFloat(maximum - minimum) * usableWidth), height: 8)
+                    .position(x: xPosition((minimum + maximum) / 2), y: 22)
+                if let rawCurrentValue {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(.white)
+                        .frame(width: 3, height: 38)
+                        .position(x: xPosition(rawCurrentValue), y: 22)
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 9, height: 9)
+                        .position(x: xPosition(rawCurrentValue), y: 3)
+                }
+                rangeHandle(title: "MIN", color: .cyan)
+                    .position(x: xPosition(minimum), y: 22)
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 0, coordinateSpace: .named("expressionRangeBar"))
+                            .onChanged { value in
+                                setRangeEndpoint(Float((value.location.x - inset) / usableWidth), isMinimum: true)
+                            }
+                    )
+                rangeHandle(title: "MAX", color: .mint)
+                    .position(x: xPosition(maximum), y: 22)
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 0, coordinateSpace: .named("expressionRangeBar"))
+                            .onChanged { value in
+                                setRangeEndpoint(Float((value.location.x - inset) / usableWidth), isMinimum: false)
+                            }
+                    )
+            }
+            .coordinateSpace(name: "expressionRangeBar")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(height: 44)
+        .accessibilityLabel("Draggable minimum and maximum sensor range")
+    }
+
+    private func rangeHandle(title: String, color: Color) -> some View {
+        Circle()
+            .fill(color)
+            .frame(width: 30, height: 30)
+            .overlay {
+                Text(title)
+                    .font(.system(size: 7, weight: .black, design: .monospaced))
+                    .foregroundStyle(.black)
+            }
+            .contentShape(Circle())
+            .accessibilityLabel("\(title) sensor value")
+    }
+
+    private func setRangeEndpoint(_ value: Float, isMinimum: Bool) {
+        let currentMinimum = min(range.neutral, range.active)
+        let currentMaximum = max(range.neutral, range.active)
+        let adjusted = max(0, min(1, value))
+        let updatedRange: ExpressionCalibrationRange
+
+        if isMinimum {
+            let minimum = min(adjusted, max(0, currentMaximum - 0.04))
+            updatedRange = ExpressionCalibrationRange(neutral: minimum, active: currentMaximum)
+        } else {
+            let maximum = max(adjusted, min(1, currentMinimum + 0.04))
+            updatedRange = ExpressionCalibrationRange(neutral: currentMinimum, active: maximum)
+        }
+
+        var calibration = engine.faceCalibration
+        calibration.ranges[control] = updatedRange
+        engine.faceCalibration = calibration
+    }
+
+    private func enableClosedEyeVoice() {
+        guard engine.synthVoices.indices.contains(1) else { return }
+        var voices = engine.synthVoices
+        voices[1].enabled = true
+        voices[1].expressionGate = control
+        voices[1].expressionGateWhenAbove = false
+        voices[1].expressionGateThreshold = 0.5
+        engine.synthVoices = voices
     }
 }
 
