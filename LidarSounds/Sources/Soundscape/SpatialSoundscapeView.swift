@@ -1205,15 +1205,15 @@ struct SpatialSoundscapeView: View {
                 .shadow(color: statusColor.opacity(0.75), radius: 5)
             VStack(alignment: .leading, spacing: 2) {
                 Text(statusTitle)
-                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                    .font(.system(size: 12, weight: .black, design: .monospaced))
                     .foregroundStyle(statusColor)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.85)
                 Text(engine.trackingDiagnostic ?? modeHintText)
-                    .font(.system(size: 10, weight: engine.trackingDiagnostic == nil ? .medium : .bold, design: .monospaced))
+                    .font(.system(size: 11, weight: engine.trackingDiagnostic == nil ? .medium : .bold, design: .monospaced))
                     .foregroundStyle(engine.trackingDiagnostic == nil ? .white.opacity(0.72) : .orange)
                     .lineLimit(2)
-                    .minimumScaleFactor(0.78)
+                    .minimumScaleFactor(0.85)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !engine.controllerOnly {
@@ -1263,10 +1263,11 @@ struct SpatialSoundscapeView: View {
                         showHandCalibrationSheet = true
                     } label: {
                         Label("RANGE", systemImage: "ruler")
-                            .font(.system(size: 8, weight: .black, design: .monospaced))
+                            .font(.system(size: 12, weight: .black, design: .monospaced))
                             .foregroundStyle(.mint)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 7)
+                            .frame(minHeight: 44)
                             .background(Color.mint.opacity(0.11), in: Capsule())
                             .overlay(Capsule().stroke(Color.mint.opacity(0.35), lineWidth: 0.7))
                     }
@@ -1313,11 +1314,11 @@ struct SpatialSoundscapeView: View {
                 Image(systemName: icon)
                     .font(.system(size: 12, weight: .bold))
                 Text(title)
-                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                    .font(.system(size: 12, weight: .black, design: .monospaced))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.85)
                 Text(detail)
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .opacity(0.65)
             }
             .foregroundStyle(active ? .black : .white.opacity(0.78))
@@ -1347,7 +1348,7 @@ struct SpatialSoundscapeView: View {
                     Text(title)
                         .font(.system(size: 13, weight: .black, design: .monospaced))
                     Text(detail)
-                        .font(.system(size: 7, weight: .bold, design: .monospaced))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .opacity(active ? 0.7 : 0.48)
                 }
                 Spacer(minLength: 0)
@@ -1358,7 +1359,7 @@ struct SpatialSoundscapeView: View {
             }
             .foregroundStyle(active ? .black : .white.opacity(0.78))
             .padding(.horizontal, 11)
-            .frame(maxWidth: .infinity, minHeight: 39)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .background {
                 RoundedRectangle(cornerRadius: 12)
                     .fill(active
@@ -1391,19 +1392,19 @@ struct SpatialSoundscapeView: View {
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .font(.system(size: 12, weight: .black, design: .monospaced))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                        .minimumScaleFactor(0.85)
                     Text(subtitle)
-                        .font(.system(size: 7, weight: .medium, design: .monospaced))
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                        .minimumScaleFactor(0.85)
                         .opacity(active ? 0.72 : 0.52)
                 }
                 Spacer(minLength: 0)
                 if active {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 8, weight: .black))
+                        .font(.system(size: 11, weight: .black))
                 }
             }
             .foregroundStyle(active ? .black : .white)
@@ -1477,9 +1478,9 @@ struct SpatialSoundscapeView: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
                 Text(title)
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
@@ -1558,11 +1559,11 @@ struct SpatialSoundscapeView: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(title)
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.75))
                 Spacer()
                 Text("\(Int((value * 100).rounded()))%")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .foregroundStyle(color)
             }
             GeometryReader { g in
@@ -1571,7 +1572,7 @@ struct SpatialSoundscapeView: View {
                     Capsule().fill(color).frame(width: max(2, g.size.width * CGFloat(min(1, value))))
                 }
             }
-            .frame(height: 4)
+            .frame(height: 5)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -1668,28 +1669,26 @@ struct SpatialSoundscapeView: View {
             }
 
             HStack(spacing: 7) {
-                Picker(selection: $engine.scale) {
-                    ForEach(MusicalScale.allCases) { scale in
-                        Text(scale.rawValue).tag(scale)
-                    }
-                } label: {
+                SelectionListButton(
+                    title: "Scale",
+                    selection: $engine.scale,
+                    options: MusicalScale.allCases,
+                    displayName: \.rawValue
+                ) {
                     compactSelectorLabel(title: "SCALE", value: engine.scale.rawValue, tint: .cyan)
                 }
-                .pickerStyle(.menu)
-                .frame(minHeight: 44)
-                Picker(selection: $engine.rootSemitone) {
-                    ForEach(0..<MusicalPitchMapper.rootNoteNames.count, id: \.self) { note in
-                        Text(MusicalPitchMapper.rootNoteNames[note]).tag(note)
-                    }
-                } label: {
+                SelectionListButton(
+                    title: "Root note",
+                    selection: $engine.rootSemitone,
+                    options: Array(0..<MusicalPitchMapper.rootNoteNames.count),
+                    displayName: { MusicalPitchMapper.rootNoteNames[$0] }
+                ) {
                     compactSelectorLabel(
                         title: "ROOT",
                         value: MusicalPitchMapper.rootNoteNames[engine.rootSemitone],
                         tint: .mint
                     )
                 }
-                .pickerStyle(.menu)
-                .frame(minHeight: 44)
                 Spacer(minLength: 0)
             }
 
@@ -1731,37 +1730,32 @@ struct SpatialSoundscapeView: View {
                     .frame(width: 52, alignment: .leading)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
-                Picker(
+                SelectionListButton(
+                    title: "Sound",
                     selection: Binding(
                         get: { voice.wrappedValue.engine },
                         set: { engine.setSynthVoiceEngine(id: voice.wrappedValue.id, engine: $0) }
-                    )
+                    ),
+                    options: SynthEngineType.allCases,
+                    displayName: \.shortName
                 ) {
-                    ForEach(SynthEngineType.allCases) { type in
-                        Text(type.shortName).tag(type)
-                    }
-                } label: {
                     compactSelectorLabel(title: "SOUND", value: voice.wrappedValue.engine.shortName, tint: .cyan)
                 }
-                .pickerStyle(.menu)
-                .frame(minHeight: 44)
-                Picker(
+                SelectionListButton(
+                    title: "Chord note",
                     selection: Binding(
                         get: { voice.wrappedValue.chordDegree },
                         set: { degree in engine.updateSynthVoice(id: voice.wrappedValue.id) { $0.chordDegree = degree } }
-                    )
+                    ),
+                    options: Array(0..<5),
+                    displayName: { ["ROOT", "3RD", "5TH", "7TH", "9TH"][$0] }
                 ) {
-                    ForEach(0..<5, id: \.self) { index in
-                        Text(["ROOT", "3RD", "5TH", "7TH", "9TH"][index]).tag(index)
-                    }
-                } label: {
                     compactSelectorLabel(
                         title: "NOTE",
                         value: ["ROOT", "3RD", "5TH", "7TH", "9TH"][max(0, min(4, voice.wrappedValue.chordDegree))],
                         tint: .mint
                     )
                 }
-                .pickerStyle(.menu)
                 Spacer(minLength: 0)
             }
 
@@ -1791,18 +1785,18 @@ struct SpatialSoundscapeView: View {
 
             if voice.wrappedValue.arpeggiatorEnabled {
                 HStack(spacing: 6) {
-                    Picker(selection: voice.arpeggiatorPattern) {
-                        ForEach(ArpPattern.allCases) { pattern in
-                            Text(pattern.rawValue).tag(pattern)
-                        }
-                    } label: {
+                    SelectionListButton(
+                        title: "Arpeggiator pattern",
+                        selection: voice.arpeggiatorPattern,
+                        options: ArpPattern.allCases,
+                        displayName: \.rawValue
+                    ) {
                         compactSelectorLabel(
                             title: "PATTERN",
                             value: voice.wrappedValue.arpeggiatorPattern.rawValue,
                             tint: .mint
                         )
                     }
-                    .pickerStyle(.menu)
                     Slider(value: voice.arpeggiatorBPM, in: 55...190)
                         .tint(.mint)
                     Text("\(Int(voice.wrappedValue.arpeggiatorBPM))")
@@ -1813,34 +1807,31 @@ struct SpatialSoundscapeView: View {
 
             if engine.mode == .expression {
                 HStack(spacing: 6) {
-                    Picker(
+                    SelectionListButton(
+                        title: "Trigger",
                         selection: Binding(
                             get: { voice.wrappedValue.expressionGate },
                             set: { engine.setSynthVoiceGate(id: voice.wrappedValue.id, control: $0) }
-                        )
+                        ),
+                        options: expressionControls(for: engine.sensorSource).map { Optional($0) } + [nil],
+                        displayName: { $0?.rawValue ?? "No gate (free run)" }
                     ) {
-                        Text("No gate (free run)").tag(nil as ExpressionControl?)
-                        ForEach(expressionControls(for: engine.sensorSource)) { control in
-                            Text(control.rawValue).tag(Optional(control))
-                        }
-                    } label: {
                         compactSelectorLabel(
                             title: "TRIGGER",
                             value: voice.wrappedValue.expressionGate?.rawValue ?? "No gate",
                             tint: .mint
                         )
                     }
-                    .pickerStyle(.menu)
                     if voice.wrappedValue.expressionGate != nil {
                         Button(voice.wrappedValue.expressionGateWhenAbove ? "ABOVE" : "BELOW") {
                             voice.expressionGateWhenAbove.wrappedValue.toggle()
                         }
-                        .font(.system(size: 8, weight: .black, design: .monospaced))
+                        .font(.system(size: 11, weight: .black, design: .monospaced))
                         .foregroundStyle(.mint)
                         Slider(value: voice.expressionGateThreshold, in: 0...1)
                             .tint(.mint)
                         Text("\(Int(voice.wrappedValue.expressionGateThreshold * 100))")
-                            .font(.system(size: 8, weight: .bold, design: .monospaced))
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
                             .foregroundStyle(.mint)
                     }
                 }
@@ -1889,28 +1880,26 @@ struct SpatialSoundscapeView: View {
                     .font(.system(size: 9, weight: .black, design: .monospaced))
                     .foregroundStyle(.white)
                     .frame(width: 50, alignment: .leading)
-                Picker(
+                SelectionListButton(
+                    title: "Hand sound",
                     selection: Binding(
                         get: { channel.wrappedValue.engine },
                         set: { engine.setHandChannelEngine(id: channel.wrappedValue.id, engine: $0) }
-                    )
+                    ),
+                    options: SynthEngineType.allCases,
+                    displayName: \.shortName
                 ) {
-                    ForEach(SynthEngineType.allCases) { type in
-                        Text(type.shortName).tag(type)
-                    }
-                } label: {
                     compactSelectorLabel(
                         title: "SOUND",
                         value: channel.wrappedValue.engine.shortName,
                         tint: .cyan
                     )
                 }
-                .pickerStyle(.menu)
                 Spacer(minLength: 0)
             }
             HStack(spacing: 6) {
                 Text("LEVEL")
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.58))
                 Slider(value: channel.volume, in: 0...1)
                     .tint(.cyan)
@@ -1937,18 +1926,18 @@ struct SpatialSoundscapeView: View {
             }
             if channel.wrappedValue.arpeggiatorEnabled {
                 HStack(spacing: 7) {
-                    Picker(selection: channel.arpeggiatorPattern) {
-                        ForEach(ArpPattern.allCases) { pattern in
-                            Text(pattern.rawValue).tag(pattern)
-                        }
-                    } label: {
+                    SelectionListButton(
+                        title: "Arpeggiator pattern",
+                        selection: channel.arpeggiatorPattern,
+                        options: ArpPattern.allCases,
+                        displayName: \.rawValue
+                    ) {
                         compactSelectorLabel(
                             title: "ARP PATTERN",
                             value: channel.wrappedValue.arpeggiatorPattern.rawValue,
                             tint: .mint
                         )
                     }
-                    .pickerStyle(.menu)
                     Slider(value: channel.arpeggiatorBPM, in: 55...190)
                         .tint(.mint)
                     Text("\(Int(channel.wrappedValue.arpeggiatorBPM))")
@@ -1957,34 +1946,31 @@ struct SpatialSoundscapeView: View {
                 }
             }
             HStack(spacing: 6) {
-                Picker(
+                SelectionListButton(
+                    title: "Hand trigger",
                     selection: Binding(
                         get: { channel.wrappedValue.expressionGate },
                         set: { engine.setHandChannelGate(id: channel.wrappedValue.id, control: $0) }
-                    )
+                    ),
+                    options: expressionControls(for: engine.sensorSource).map { Optional($0) } + [nil],
+                    displayName: { $0?.rawValue ?? "No gate (free run)" }
                 ) {
-                    Text("No gate (free run)").tag(nil as ExpressionControl?)
-                    ForEach(expressionControls(for: engine.sensorSource)) { control in
-                        Text(control.rawValue).tag(Optional(control))
-                    }
-                } label: {
                     compactSelectorLabel(
                         title: "TRIGGER",
                         value: channel.wrappedValue.expressionGate?.rawValue ?? "No gate",
                         tint: .mint
                     )
                 }
-                .pickerStyle(.menu)
                 if channel.wrappedValue.expressionGate != nil {
                     Button(channel.wrappedValue.expressionGateWhenAbove ? "ABOVE" : "BELOW") {
                         channel.expressionGateWhenAbove.wrappedValue.toggle()
                     }
-                    .font(.system(size: 8, weight: .black, design: .monospaced))
+                    .font(.system(size: 11, weight: .black, design: .monospaced))
                     .foregroundStyle(.mint)
                     Slider(value: channel.expressionGateThreshold, in: 0...1)
                         .tint(.mint)
                     Text("\(Int(channel.wrappedValue.expressionGateThreshold * 100))")
-                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundStyle(.mint)
                 }
             }
@@ -1999,19 +1985,17 @@ struct SpatialSoundscapeView: View {
                 .font(.system(size: 9, weight: .black, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.62))
             Spacer()
-            Picker(
+            SelectionListButton(
+                title: "Instrument",
                 selection: Binding(
                     get: { engine.selectedEngine },
                     set: { engine.selectMainSynthEngine($0) }
-                )
+                ),
+                options: SynthEngineType.allCases,
+                displayName: \.shortName
             ) {
-                ForEach(SynthEngineType.allCases) { type in
-                    Text(type.shortName).tag(type)
-                }
-            } label: {
                 compactSelectorLabel(title: "INSTRUMENT", value: engine.selectedEngine.shortName, tint: .cyan)
             }
-            .pickerStyle(.menu)
         }
     }
 
@@ -2035,19 +2019,17 @@ struct SpatialSoundscapeView: View {
                     .foregroundStyle(.white.opacity(0.62))
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    Picker(
+                    SelectionListButton(
+                        title: "Magic arp pattern",
                         selection: Binding(
                             get: { engine.arpeggiator.pattern },
                             set: { pattern in engine.updateArpeggiator { $0.pattern = pattern } }
-                        )
+                        ),
+                        options: ArpPattern.allCases,
+                        displayName: \.rawValue
                     ) {
-                        ForEach(ArpPattern.allCases) { pattern in
-                            Text(pattern.rawValue).tag(pattern)
-                        }
-                    } label: {
                         compactSelectorLabel(title: "PATTERN", value: engine.arpeggiator.pattern.rawValue, tint: .mint)
                     }
-                    .pickerStyle(.menu)
                 }
                 HStack(spacing: 7) {
                     Text("NOTES")
@@ -2089,22 +2071,22 @@ struct SpatialSoundscapeView: View {
         HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.52))
                     .lineLimit(1)
                 Text(value)
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
                     .foregroundStyle(tint)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.78)
+                    .minimumScaleFactor(0.88)
             }
             Image(systemName: "chevron.down")
-                .font(.system(size: 10, weight: .black))
+                .font(.system(size: 12, weight: .black))
                 .foregroundStyle(tint)
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
-        .frame(minHeight: 40)
+        .frame(minHeight: 44)
         .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
         .contentShape(RoundedRectangle(cornerRadius: 7))
     }
@@ -2260,13 +2242,13 @@ struct SpatialSoundscapeView: View {
                     .fill(engine.externalOutput.midiEnabled && engine.externalOutput.midiDestinationCount > 0 ? .mint : .orange)
                     .frame(width: 7, height: 7)
                 Text(outputStatus)
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.8))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Spacer(minLength: 3)
                 Button("TEST NOTE") { engine.externalOutput.sendTestNote() }
-                    .font(.system(size: 8, weight: .black, design: .monospaced))
+                    .font(.system(size: 11, weight: .black, design: .monospaced))
                     .tint(.mint)
             }
 
@@ -2278,15 +2260,16 @@ struct SpatialSoundscapeView: View {
                 Button("ADVERTISE") { btSheetMode = .peripheral }
                 Button("REFRESH") { engine.externalOutput.refreshDestinations() }
                 Spacer(minLength: 0)
-                Picker("MIDI Channel", selection: $externalOutput.midiChannel) {
-                    ForEach(1...16, id: \.self) { channel in
-                        Text("CH \(channel)").tag(channel)
-                    }
+                SelectionListButton(
+                    title: "MIDI channel",
+                    selection: $externalOutput.midiChannel,
+                    options: Array(1...16),
+                    displayName: { "CH \($0)" }
+                ) {
+                    compactSelectorLabel(title: "MIDI CH", value: "CH \(externalOutput.midiChannel)", tint: .cyan)
                 }
-                .pickerStyle(.menu)
-                .tint(.cyan)
             }
-            .font(.system(size: 8, weight: .bold, design: .monospaced))
+            .font(.system(size: 11, weight: .bold, design: .monospaced))
             .buttonStyle(.bordered)
             .tint(.cyan)
 
@@ -2304,7 +2287,7 @@ struct SpatialSoundscapeView: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-            .font(.system(size: 8, weight: .bold, design: .monospaced))
+            .font(.system(size: 11, weight: .bold, design: .monospaced))
             .buttonStyle(.bordered)
 
             DisclosureGroup("MIDI NOTE RANGE & SMOOTHING") {
@@ -2342,7 +2325,7 @@ struct SpatialSoundscapeView: View {
     private func midiNoteRangeSlider(title: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
         HStack(spacing: 7) {
             Text(title)
-                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.65))
                 .frame(width: 55, alignment: .leading)
             Slider(value: Binding(
@@ -2351,7 +2334,7 @@ struct SpatialSoundscapeView: View {
             ), in: Double(range.lowerBound)...Double(range.upperBound))
             .tint(.mint)
             Text("\(value.wrappedValue)")
-                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(.mint)
                 .frame(width: 22, alignment: .trailing)
         }
@@ -2389,13 +2372,14 @@ struct SpatialSoundscapeView: View {
                     Text("SCALE")
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.55))
-                    Picker("Scale", selection: $engine.scale) {
-                        ForEach(MusicalScale.allCases) { s in
-                            Text(s.rawValue).tag(s)
-                        }
+                    SelectionListButton(
+                        title: "Scale",
+                        selection: $engine.scale,
+                        options: MusicalScale.allCases,
+                        displayName: \.rawValue
+                    ) {
+                        compactSelectorLabel(title: "SCALE", value: engine.scale.rawValue, tint: .cyan)
                     }
-                    .pickerStyle(.menu)
-                    .tint(.cyan)
                 }
 
                 Spacer()
@@ -2404,13 +2388,18 @@ struct SpatialSoundscapeView: View {
                     Text("ROOT")
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.55))
-                    Picker("Root", selection: $engine.rootSemitone) {
-                        ForEach(0..<MusicalPitchMapper.rootNoteNames.count, id: \.self) { idx in
-                            Text(MusicalPitchMapper.rootNoteNames[idx]).tag(idx)
-                        }
+                    SelectionListButton(
+                        title: "Root note",
+                        selection: $engine.rootSemitone,
+                        options: Array(0..<MusicalPitchMapper.rootNoteNames.count),
+                        displayName: { MusicalPitchMapper.rootNoteNames[$0] }
+                    ) {
+                        compactSelectorLabel(
+                            title: "ROOT",
+                            value: MusicalPitchMapper.rootNoteNames[engine.rootSemitone],
+                            tint: .mint
+                        )
                     }
-                    .pickerStyle(.menu)
-                    .tint(.cyan)
                 }
 
                 Spacer()
@@ -2519,23 +2508,33 @@ struct SpatialSoundscapeView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     HStack(spacing: 8) {
-                        Picker("Pattern", selection: $engine.arpeggiator.pattern) {
-                            ForEach(ArpPattern.allCases) { pat in
-                                Text(pat.rawValue).tag(pat)
-                            }
+                        SelectionListButton(
+                            title: "Arpeggiator pattern",
+                            selection: $engine.arpeggiator.pattern,
+                            options: ArpPattern.allCases,
+                            displayName: \.rawValue
+                        ) {
+                            compactSelectorLabel(
+                                title: "PATTERN",
+                                value: engine.arpeggiator.pattern.rawValue,
+                                tint: .mint
+                            )
                         }
-                        .pickerStyle(.menu)
-                        .tint(.mint)
 
                         Spacer()
 
-                        Picker("Arp Engine", selection: $engine.arpeggiator.engine) {
-                            ForEach(SynthEngineType.allCases) { eng in
-                                Text(eng.shortName).tag(eng)
-                            }
+                        SelectionListButton(
+                            title: "Arpeggiator sound",
+                            selection: $engine.arpeggiator.engine,
+                            options: SynthEngineType.allCases,
+                            displayName: \.shortName
+                        ) {
+                            compactSelectorLabel(
+                                title: "SOUND",
+                                value: engine.arpeggiator.engine.shortName,
+                                tint: .cyan
+                            )
                         }
-                        .pickerStyle(.menu)
-                        .tint(.cyan)
                     }
 
                     labeledSlider(
@@ -2608,13 +2607,14 @@ struct SpatialSoundscapeView: View {
 
                             Spacer()
 
-                            Picker("Engine", selection: $ch.engine) {
-                                ForEach(SynthEngineType.allCases) { eng in
-                                    Text(eng.shortName).tag(eng)
-                                }
+                            SelectionListButton(
+                                title: "\(ch.name) sound",
+                                selection: $ch.engine,
+                                options: SynthEngineType.allCases,
+                                displayName: \.shortName
+                            ) {
+                                compactSelectorLabel(title: "SOUND", value: ch.engine.shortName, tint: .cyan)
                             }
-                            .pickerStyle(.menu)
-                            .tint(.cyan)
                         }
                         Slider(value: $ch.volume, in: 0...1)
                             .tint(.cyan)
@@ -2643,35 +2643,31 @@ struct SpatialSoundscapeView: View {
                             Spacer()
                         }
                         HStack(spacing: 8) {
-                            Picker(selection: $layer.zone) {
-                                ForEach(SpatialZone.allCases) { zone in
-                                    Text(zone.rawValue)
-                                        .font(.system(size: 11))
-                                        .tag(zone)
-                                }
-                            } label: {
+                            SelectionListButton(
+                                title: "\(layer.name) zone",
+                                selection: $layer.zone,
+                                options: SpatialZone.allCases,
+                                displayName: \.rawValue
+                            ) {
                                 Label(layer.zone.rawValue, systemImage: "scope")
-                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
+                                    .minimumScaleFactor(0.85)
                             }
-                            .pickerStyle(.menu)
                             .tint(.orange)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                            Picker(selection: $layer.engine) {
-                                ForEach(SynthEngineType.allCases) { engineType in
-                                    Text(engineType.shortName)
-                                        .font(.system(size: 11))
-                                        .tag(engineType)
-                                }
-                            } label: {
+                            SelectionListButton(
+                                title: "\(layer.name) sound",
+                                selection: $layer.engine,
+                                options: SynthEngineType.allCases,
+                                displayName: \.shortName
+                            ) {
                                 Label(layer.engine.shortName, systemImage: "waveform")
-                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
+                                    .minimumScaleFactor(0.85)
                             }
-                            .pickerStyle(.menu)
                             .tint(.cyan)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -2999,17 +2995,19 @@ private struct StudioConsoleSection: View {
                         .foregroundStyle(.cyan)
                     Spacer()
                     Text(engine.expressionState.detected ? "MOUTH \(Int(engine.expressionState.mouthOpenAmount * 100))% · SMILE \(Int(engine.expressionState.smileAmount * 100))%" : "NO FACE (USE FRONT)")
-                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundStyle(engine.expressionState.detected ? .mint : .orange)
                         .lineLimit(1)
                 }
 
-                Picker("Sensor", selection: $engine.sensorSource) {
-                    ForEach(SensorSourceMode.allCases) { s in
-                        Text(s.rawValue).tag(s)
-                    }
+                SelectionListButton(
+                    title: "Sensor",
+                    selection: $engine.sensorSource,
+                    options: SensorSourceMode.allCases,
+                    displayName: \.rawValue
+                ) {
+                    compactSelectorLabel(title: "SENSOR", value: engine.sensorSource.rawValue, tint: .cyan)
                 }
-                .pickerStyle(.segmented)
 
                 HStack(spacing: 8) {
                     Button("Set Neutral") {
@@ -3096,13 +3094,14 @@ private struct StudioConsoleSection: View {
                 .foregroundStyle(.white.opacity(0.85))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Picker(selection: target) {
-                ForEach(GestureEffectTarget.allCases) { t in
-                    Text(t.rawValue).tag(t)
-                }
-            } label: {
+            SelectionListButton(
+                title: "\(title) mapping",
+                selection: target,
+                options: GestureEffectTarget.allCases,
+                displayName: \.rawValue
+            ) {
                 Text(target.wrappedValue.rawValue)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .lineLimit(2)
                     .multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)
@@ -3112,7 +3111,6 @@ private struct StudioConsoleSection: View {
                     .padding(.vertical, 6)
                     .background(Color.cyan.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
             }
-            .pickerStyle(.menu)
             .accessibilityLabel("\(title) controls \(target.wrappedValue.rawValue)")
         }
         .padding(.vertical, 2)
@@ -3535,13 +3533,14 @@ private struct MappingMonitorSheet: View {
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.65))
                 Spacer()
-                Picker("MIDI Channel", selection: $output.midiChannel) {
-                    ForEach(1...16, id: \.self) { channel in
-                        Text("CH \(channel)").tag(channel)
-                    }
+                SelectionListButton(
+                    title: "MIDI channel",
+                    selection: $output.midiChannel,
+                    options: Array(1...16),
+                    displayName: { "CH \($0)" }
+                ) {
+                    compactSelectorLabel(title: "CHANNEL", value: "CH \(output.midiChannel)", tint: .cyan)
                 }
-                .pickerStyle(.menu)
-                .tint(.cyan)
             }
             noteRangeSlider(title: "LOW NOTE", value: $output.midiNoteLow, range: 0...max(0, output.midiNoteHigh - 1))
             noteRangeSlider(title: "HIGH NOTE", value: $output.midiNoteHigh, range: min(output.midiNoteLow + 1, 127)...127)
@@ -3564,7 +3563,7 @@ private struct MappingMonitorSheet: View {
     private func noteRangeSlider(title: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
         HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.65))
                 .frame(width: 64, alignment: .leading)
             Slider(value: Binding(
@@ -3582,7 +3581,7 @@ private struct MappingMonitorSheet: View {
     private func tuningSlider(title: String, value: Binding<Float>, range: ClosedRange<Float>) -> some View {
         HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.65))
                 .frame(width: 126, alignment: .leading)
                 .lineLimit(1)
@@ -3590,7 +3589,7 @@ private struct MappingMonitorSheet: View {
             Slider(value: value, in: range)
                 .tint(.green)
             Text("\(Int(value.wrappedValue * 100))%")
-                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(.green)
                 .frame(width: 27, alignment: .trailing)
         }
@@ -3609,11 +3608,12 @@ private struct MappingMonitorSheet: View {
             }
             HStack(spacing: 6) {
                 if let target = soundBinding(for: row.id) {
-                    Picker(selection: target) {
-                        ForEach(GestureEffectTarget.allCases) { item in
-                            Text(item.rawValue).tag(item)
-                        }
-                    } label: {
+                    SelectionListButton(
+                        title: "\(row.source) sound mapping",
+                        selection: target,
+                        options: GestureEffectTarget.allCases,
+                        displayName: \.rawValue
+                    ) {
                         Text("SOUND · \(row.soundTarget)")
                             .font(.system(size: 12, weight: .semibold, design: .monospaced))
                             .lineLimit(1)
@@ -3621,7 +3621,6 @@ private struct MappingMonitorSheet: View {
                             .foregroundStyle(.cyan)
                             .frame(minHeight: 44, alignment: .leading)
                     }
-                    .pickerStyle(.menu)
                 } else {
                     Text("SOUND · \(row.soundTarget)")
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
@@ -3630,11 +3629,12 @@ private struct MappingMonitorSheet: View {
                         .foregroundStyle(.white.opacity(0.62))
                 }
                 Spacer(minLength: 4)
-                Picker(selection: midiBinding(for: row.id)) {
-                    ForEach(MIDICCTarget.allCases) { item in
-                        Text(item.label).tag(item)
-                    }
-                } label: {
+                SelectionListButton(
+                    title: "\(row.source) MIDI mapping",
+                    selection: midiBinding(for: row.id),
+                    options: MIDICCTarget.allCases,
+                    displayName: \.label
+                ) {
                     Text("MIDI · \(row.midiTarget.label)")
                         .font(.system(size: 12, weight: .bold, design: .monospaced))
                         .lineLimit(1)
@@ -3642,7 +3642,6 @@ private struct MappingMonitorSheet: View {
                         .foregroundStyle(.green)
                         .frame(minHeight: 44, alignment: .leading)
                 }
-                .pickerStyle(.menu)
             }
 
             GeometryReader { geometry in
@@ -3657,7 +3656,7 @@ private struct MappingMonitorSheet: View {
             .accessibilityLabel("Live value for \(row.source): \(row.readout)")
 
             Text(row.state)
-                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(row.isHolding ? .orange : (row.isAvailable ? .green : .white.opacity(0.45)))
         }
         .padding(11)
@@ -3801,7 +3800,7 @@ private struct ExpressionCalibrationScreen: View {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("CALIBRATE EXPRESSION")
-                            .font(.system(size: 10, weight: .black, design: .monospaced))
+                            .font(.system(size: 12, weight: .black, design: .monospaced))
                             .foregroundStyle(.cyan)
                         Text(control.rawValue)
                             .font(.system(size: 18, weight: .bold))
@@ -3815,7 +3814,7 @@ private struct ExpressionCalibrationScreen: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("LIVE VALUE")
-                                .font(.system(size: 9, weight: .black, design: .monospaced))
+                                .font(.system(size: 12, weight: .black, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.62))
                             Spacer()
                             Text("\(Int(currentValue * 100))%")
@@ -3836,10 +3835,10 @@ private struct ExpressionCalibrationScreen: View {
                             inputAvailable ? "Tracking live" : "Move into camera view to calibrate",
                             systemImage: inputAvailable ? "checkmark.circle.fill" : "exclamationmark.circle.fill"
                         )
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
                         .foregroundStyle(inputAvailable ? .mint : .orange)
                         Text(rawCurrentValue.map { String(format: "SENSOR %.2f", $0) } ?? "SENSOR --")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .font(.system(size: 12, weight: .bold, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.65))
                     }
                     .padding(14)
@@ -3847,7 +3846,7 @@ private struct ExpressionCalibrationScreen: View {
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("SET SENSOR MIN / MAX")
-                            .font(.system(size: 10, weight: .black, design: .monospaced))
+                            .font(.system(size: 12, weight: .black, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.75))
                         Text("Drag either handle. The white marker follows the live sensor value.")
                             .font(.system(size: 12, weight: .regular))
@@ -3878,14 +3877,14 @@ private struct ExpressionCalibrationScreen: View {
                             Spacer()
                             Text("MAX \(Int(max(range.neutral, range.active) * 100))%")
                         }
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
                         .foregroundStyle(.mint)
                         Button("Use Default Range") {
                             var calibration = engine.faceCalibration
                             calibration.ranges.removeValue(forKey: control)
                             engine.faceCalibration = calibration
                         }
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                         .tint(.white.opacity(0.8))
                     }
                     .padding(14)
@@ -3893,41 +3892,39 @@ private struct ExpressionCalibrationScreen: View {
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("SOUND ROUTE")
-                            .font(.system(size: 10, weight: .black, design: .monospaced))
+                            .font(.system(size: 12, weight: .black, design: .monospaced))
                             .foregroundStyle(.cyan)
-                        Picker(selection: soundTarget) {
-                            ForEach(GestureEffectTarget.allCases) { target in
-                                Text(target.rawValue).tag(target)
-                            }
-                        } label: {
+                        SelectionListButton(
+                            title: "Sound destination",
+                            selection: soundTarget,
+                            options: GestureEffectTarget.allCases,
+                            displayName: \.rawValue
+                        ) {
                             routeButton(title: "SOUND", value: soundTarget.wrappedValue.rawValue, tint: .cyan)
                         }
-                        .pickerStyle(.menu)
-                        Picker(
+                        SelectionListButton(
+                            title: "Affected sounds",
                             selection: Binding(
                                 get: { soundDestination },
                                 set: { engine.setGestureSoundDestination($0, for: control) }
-                            )
+                            ),
+                            options: SoundDestination.allCases,
+                            displayName: \.rawValue
                         ) {
-                            ForEach(SoundDestination.allCases) { destination in
-                                Text(destination.rawValue).tag(destination)
-                            }
-                        } label: {
                             routeButton(title: "AFFECTS", value: soundDestination.rawValue, tint: .mint)
                         }
-                        .pickerStyle(.menu)
                         Text("Choose one sound or all. Effects such as Echo and Reverb remain shared.")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.white.opacity(0.65))
                             .fixedSize(horizontal: false, vertical: true)
-                        Picker(selection: midiTarget) {
-                            ForEach(MIDICCTarget.allCases) { target in
-                                Text(target.label).tag(target)
-                            }
-                        } label: {
+                        SelectionListButton(
+                            title: "MIDI mapping",
+                            selection: midiTarget,
+                            options: MIDICCTarget.allCases,
+                            displayName: \.label
+                        ) {
                             routeButton(title: "MIDI", value: midiTarget.wrappedValue.label, tint: .mint)
                         }
-                        .pickerStyle(.menu)
                     }
                     .padding(14)
                     .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
@@ -3947,7 +3944,7 @@ private struct ExpressionCalibrationScreen: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done", action: onClose)
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 15, weight: .bold))
                 }
             }
         }
@@ -4083,7 +4080,7 @@ private struct ExpressionCalibrationScreen: View {
             .frame(width: 30, height: 30)
             .overlay {
                 Text(title)
-                    .font(.system(size: 7, weight: .black, design: .monospaced))
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
                     .foregroundStyle(.black)
             }
             .contentShape(Circle())
@@ -4128,6 +4125,73 @@ private struct SoundscapeARBackground: UIViewRepresentable {
 }
 
 // MARK: - Multi-Touch Performance Overlay (1 & 2 Finger Playable Surface)
+
+private struct SelectionListButton<Value: Hashable, Label: View>: View {
+    let title: String
+    @Binding private var selection: Value
+    let options: [Value]
+    let displayName: (Value) -> String
+    private let label: Label
+    @State private var isPresented = false
+
+    init(
+        title: String,
+        selection: Binding<Value>,
+        options: [Value],
+        displayName: @escaping (Value) -> String,
+        @ViewBuilder label: () -> Label
+    ) {
+        self.title = title
+        _selection = selection
+        self.options = options
+        self.displayName = displayName
+        self.label = label()
+    }
+
+    var body: some View {
+        Button {
+            isPresented = true
+        } label: {
+            label
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(displayName(selection))
+        .sheet(isPresented: $isPresented) {
+            NavigationStack {
+                List(options, id: \.self) { option in
+                    Button {
+                        selection = option
+                        isPresented = false
+                    } label: {
+                        HStack {
+                            Text(displayName(option))
+                                .font(.system(size: 15, weight: .medium))
+                            Spacer()
+                            if option == selection {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(.cyan)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(.primary)
+                }
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { isPresented = false }
+                            .font(.system(size: 15, weight: .semibold))
+                    }
+                }
+            }
+            .preferredColorScheme(.dark)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+}
 
 private struct MultiTouchPerformanceOverlay: UIViewRepresentable {
     let onTouches: ([CGPoint]) -> Void

@@ -71,7 +71,7 @@ enum TerrainVisualStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum SensorSourceMode: String, CaseIterable, Identifiable, Sendable {
+enum SensorSourceMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     case frontTrueDepth = "FRONT"
     case rearLiDAR = "REAR LIDAR"
     var id: String { rawValue }
@@ -215,7 +215,7 @@ struct ExpressionCalibrationRange: Equatable, Sendable {
 
 // MARK: - Sweeping-Filter Arpeggiator
 
-enum ArpPattern: String, CaseIterable, Identifiable, Sendable {
+enum ArpPattern: String, CaseIterable, Identifiable, Hashable, Sendable {
     case up = "Up"
     case down = "Down"
     case upDown = "Up/Down"
@@ -227,7 +227,7 @@ enum ArpPattern: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
-enum SoundDestination: String, CaseIterable, Identifiable, Sendable {
+enum SoundDestination: String, CaseIterable, Identifiable, Hashable, Sendable {
     case all = "All sounds"
     case sound1 = "Sound 1"
     case sound2 = "Sound 2"
@@ -381,7 +381,7 @@ enum SonificationStyle: String, CaseIterable, Identifiable, Sendable {
 
 // MARK: - Musical Scales, Evolving Chords & Pitch Mapping
 
-enum MusicalScale: String, CaseIterable, Identifiable, Sendable {
+enum MusicalScale: String, CaseIterable, Identifiable, Hashable, Sendable {
     case chromatic = "Chromatic"
     case pentatonic = "Pentatonic"
     case major = "Major"
@@ -589,7 +589,7 @@ enum MusicalPitchMapper {
 
 // MARK: - 10 Synth Engines
 
-enum SynthEngineType: String, CaseIterable, Identifiable, Sendable {
+enum SynthEngineType: String, CaseIterable, Identifiable, Hashable, Sendable {
     case analogSynth = "Analog Synth"
     case fmSynth = "FM Synth"
     case wavetable = "Wavetable"
@@ -716,7 +716,7 @@ struct AudioEffectsRack: Equatable, Sendable {
 
 // MARK: - Multi-Layer & Environmental Orchestra Models
 
-enum SpatialZone: String, CaseIterable, Identifiable, Sendable {
+enum SpatialZone: String, CaseIterable, Identifiable, Hashable, Sendable {
     case left = "Left Room"
     case center = "Center"
     case right = "Right Room"

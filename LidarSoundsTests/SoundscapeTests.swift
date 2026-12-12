@@ -1290,4 +1290,15 @@ final class SoundscapeTests: XCTestCase {
         XCTAssertEqual(selectedVoicePreview.packet.voice2.engine, .choir)
         XCTAssertFalse(selectedVoicePreview.packet.isMuted, "Explicit audition should play briefly even while output is paused")
     }
+
+    func testTrueDepthFaceUpdatesExpireAfterTheTrackerStalls() {
+        XCTAssertFalse(
+            ExpressionTracker.faceUpdateIsStale(lastUpdate: 10, now: 10.44, timeout: 0.45),
+            "Recent TrueDepth updates should remain live"
+        )
+        XCTAssertTrue(
+            ExpressionTracker.faceUpdateIsStale(lastUpdate: 10, now: 10.46, timeout: 0.45),
+            "Stopped TrueDepth updates should not leave a frozen expression active"
+        )
+    }
 }

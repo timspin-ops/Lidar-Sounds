@@ -23,6 +23,16 @@ final class ExpressionTracker: @unchecked Sendable {
     private var generation: UInt64 = 0
     private var smoothingRetention: Float = 0.72
     private var lastRearSubmissionTimestamp: TimeInterval = 0
+    private let faceUpdateTimeout: TimeInterval
+    private var lastFaceUpdateTimestamp: TimeInterval = 0
+
+    init(faceUpdateTimeout: TimeInterval = 0.45) {
+        self.faceUpdateTimeout = faceUpdateTimeout
+    }
+
+    static func faceUpdateIsStale(lastUpdate: TimeInterval, now: TimeInterval, timeout: TimeInterval) -> Bool {
+        lastUpdate > 0 && now - lastUpdate > timeout
+    }
 
     func setCalibration(_ cal: FaceCalibrationConfig) {
         lock.lock()
@@ -71,6 +81,7 @@ final class ExpressionTracker: @unchecked Sendable {
         latestRawBrow = 0
         latestRawTilt = 0
         latestRawValues.removeAll()
+        lastFaceUpdateTimestamp = 0
         generation &+= 1
         isProcessingRear = false
         lastRearSubmissionTimestamp = 0
@@ -79,12 +90,14 @@ final class ExpressionTracker: @unchecked Sendable {
     func currentState() -> ExpressionState {
         lock.lock()
         defer { lock.unlock() }
+        expireStaleFaceStateIfNeeded()
         return state
     }
 
     func currentRawValue(for control: ExpressionControl) -> Float? {
         lock.lock()
         defer { lock.unlock() }
+        expireStaleFaceStateIfNeeded()
         return latestRawValues[control]
     }
 
@@ -98,6 +111,24 @@ final class ExpressionTracker: @unchecked Sendable {
         latestRawSmile = 0
         latestRawBrow = 0
         latestRawTilt = 0
+        lastFaceUpdateTimestamp = 0
+    }
+
+    private func expireStaleFaceStateIfNeeded() {
+        guard state.source == .frontTrueDepth,
+              state.detected,
+              Self.faceUpdateIsStale(
+                lastUpdate: lastFaceUpdateTimestamp,
+                now: Date.timeIntervalSinceReferenceDate,
+                timeout: faceUpdateTimeout
+              ) else { return }
+        state = ExpressionState(source: .frontTrueDepth, moodLabel: "Waiting for face")
+        latestRawValues.removeAll()
+        latestRawMouth = 0
+        latestRawSmile = 0
+        latestRawBrow = 0
+        latestRawTilt = 0
+        lastFaceUpdateTimestamp = 0
     }
 
     func captureCalibration(_ control: ExpressionControl, atActive: Bool) -> FaceCalibrationConfig? {
@@ -117,6 +148,10 @@ final class ExpressionTracker: @unchecked Sendable {
 
     #if !targetEnvironment(simulator)
     func updateFromFaceAnchor(_ faceAnchor: ARFaceAnchor, cameraTransform: simd_float4x4) {
+        guard faceAnchor.isTracked else {
+            markFaceLost()
+            return
+        }
         let shapes = faceAnchor.blendShapes
         let smileL = shapes[.mouthSmileLeft]?.floatValue ?? 0
         let smileR = shapes[.mouthSmileRight]?.floatValue ?? 0
@@ -154,6 +189,7 @@ final class ExpressionTracker: @unchecked Sendable {
 
         lock.lock()
         defer { lock.unlock() }
+        lastFaceUpdateTimestamp = Date.timeIntervalSinceReferenceDate
 
         latestRawMouth = rawMouthBase
         latestRawSmile = rawSmileBase
