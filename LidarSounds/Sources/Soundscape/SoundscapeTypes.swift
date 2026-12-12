@@ -18,7 +18,7 @@ enum SoundscapeMode: String, CaseIterable, Identifiable, Sendable {
         case .motionSonification: return "MOTION"
         case .multiLayer: return "LAYERS"
         case .theremin: return "THEREMIN"
-        case .dualHandTheremin: return "4-HAND"
+        case .dualHandTheremin: return "HANDS"
         case .environmentalOrchestra: return "ORCHESTRA"
         case .expression: return "EXPRESS"
         }
@@ -29,7 +29,7 @@ enum SoundscapeMode: String, CaseIterable, Identifiable, Sendable {
         case .motionSonification: return "Motion speed & energy turned into evolving multi-layer sound"
         case .multiLayer: return "5 spatial zones driving pads, strings, bass & particles"
         case .theremin: return "Close-range 1 ft aerial pitch & volume (auto-flips upside down)"
-        case .dualHandTheremin: return "Auto-detect 1–4 hands on TrueDepth/LiDAR driving 4 sweeping channels"
+        case .dualHandTheremin: return "Each hand controls its own sound channel: depth for pitch, height for level"
         case .environmentalOrchestra: return "Conduct walls, furniture & people like a living orchestra"
         case .expression: return "TrueDepth face & body expression into evolving ambient music"
         }
@@ -248,6 +248,9 @@ struct SynthVoiceConfig: Identifiable, Equatable, Sendable {
     var arpeggiatorEnabled: Bool
     var arpeggiatorPattern: ArpPattern
     var arpeggiatorBPM: Float
+    var expressionGate: ExpressionControl? = nil
+    var expressionGateWhenAbove: Bool = true
+    var expressionGateThreshold: Float = 0.5
 
     static let defaultVoices: [SynthVoiceConfig] = [
         SynthVoiceConfig(id: 0, name: "LEAD", engine: .analogSynth, enabled: true, volume: 0.42, octaveOffset: 0, chordDegree: 0, arpeggiatorEnabled: false, arpeggiatorPattern: .up, arpeggiatorBPM: 108),
@@ -812,6 +815,9 @@ struct HandChannelConfig: Identifiable, Equatable, Sendable {
     var volume: Float
     var octaveOffset: Int
     var chordDegree: Int
+    var expressionGate: ExpressionControl? = nil
+    var expressionGateWhenAbove: Bool = true
+    var expressionGateThreshold: Float = 0.5
 
     static let defaultChannels: [HandChannelConfig] = [
         HandChannelConfig(id: 0, name: "CH 1 · PAD", engine: .ambientPad, enabled: true, volume: 0.78, octaveOffset: -1, chordDegree: 0),
@@ -824,6 +830,7 @@ struct HandChannelConfig: Identifiable, Equatable, Sendable {
 enum GestureEffectTarget: String, CaseIterable, Identifiable, Hashable, Sendable {
     case off = "Off"
     case pitch = "Pitch / Frequency"
+    case expression = "Expression (subtle)"
     case filterCutoff = "Filter Cutoff"
     case volume = "Volume"
     case resonance = "Resonance"
@@ -838,12 +845,10 @@ enum GestureEffectTarget: String, CaseIterable, Identifiable, Hashable, Sendable
 }
 
 struct GestureMappingConfig: Equatable, Sendable {
-    // Hand gesture mappings
-    var handDistanceTarget: GestureEffectTarget = .pitch
-    var handHeightTarget: GestureEffectTarget = .volume
+    // Supplemental hand gestures (distance and height remain pitch and level).
     var fingerCountTarget: GestureEffectTarget = .filterCutoff
     var handSizeTarget: GestureEffectTarget = .off
-    var twoHandSpreadTarget: GestureEffectTarget = .filterCutoff
+    var twoHandSpreadTarget: GestureEffectTarget = .expression
 
     // Face gesture mappings
     var mouthOpenTarget: GestureEffectTarget = .filterCutoff

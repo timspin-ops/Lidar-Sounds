@@ -507,38 +507,89 @@ final class SoundscapeTests: XCTestCase {
         )
     }
 
-    func testDualHandSoundMappingSelectionsChangeTheirDestinations() {
+    func testDualHandEachHandControlsItsOwnSoundAndPitch() {
         var config = SoundscapeMappingBuilder.ConfigSnapshot()
         config.mode = .dualHandTheremin
-        config.handChannelCount = 1
+        config.handChannelCount = 2
         config.autoEvolveHarmony = false
         config.harmonyEnabled = false
         config.scale = .chromatic
-        config.gestureMapping.fingerCountTarget = .off
-        let hand = TrackedHandState(detected: true, distanceMeters: 0.25, heightNormalized: 0.7)
-        let hands = HandTrackingSnapshot(primaryHand: hand, hands: [hand], handCount: 1)
+        config.handChannels[0].octaveOffset = 0
+        config.handChannels[1].octaveOffset = 0
+        config.handChannels[1].chordDegree = config.handChannels[0].chordDegree
+        let left = TrackedHandState(detected: true, screenPosition: SIMD2<Float>(0.2, 0.5), distanceMeters: 0.28, heightNormalized: 0.2)
+        let right = TrackedHandState(detected: true, screenPosition: SIMD2<Float>(0.8, 0.5), distanceMeters: 0.58, heightNormalized: 0.8)
+        let hands = HandTrackingSnapshot(primaryHand: left, secondaryHand: right, hands: [left, right], handCount: 2)
 
-        let pitchMapped = SoundscapeMappingBuilder.buildControlPacket(
+        let output = SoundscapeMappingBuilder.buildControlPacket(
             config: config,
             motion: MotionAnalysisSnapshot(),
             hands: hands,
             orchestraVoices: [],
             impulseID: 1
-        ).packet.voice0
-        config.gestureMapping.handDistanceTarget = .off
-        config.gestureMapping.handHeightTarget = .filterCutoff
-        let remapped = SoundscapeMappingBuilder.buildControlPacket(
+        ).packet
+        XCTAssertTrue(output.voice0.active)
+        XCTAssertTrue(output.voice1.active)
+        XCTAssertNotEqual(output.voice0.frequencyHz, output.voice1.frequencyHz)
+        XCTAssertGreaterThan(output.voice1.gain, output.voice0.gain)
+
+        let movedLeft = TrackedHandState(detected: true, screenPosition: left.screenPosition, distanceMeters: 0.42, heightNormalized: left.heightNormalized)
+        let updatedHands = HandTrackingSnapshot(primaryHand: movedLeft, secondaryHand: right, hands: [movedLeft, right], handCount: 2)
+        let movedOutput = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: updatedHands,
+            orchestraVoices: [],
+            impulseID: 2
+        ).packet
+
+        XCTAssertNotEqual(output.voice0.frequencyHz, movedOutput.voice0.frequencyHz)
+        XCTAssertEqual(output.voice1.frequencyHz, movedOutput.voice1.frequencyHz, accuracy: 0.01)
+    }
+
+    func testHandChannelExpressionGatesCanTriggerOnOpenOrClosedEyes() {
+        var config = SoundscapeMappingBuilder.ConfigSnapshot()
+        config.mode = .dualHandTheremin
+        config.handChannelCount = 2
+        config.autoEvolveHarmony = false
+        config.harmonyEnabled = false
+        config.handChannels[0].expressionGate = .leftEye
+        config.handChannels[0].expressionGateWhenAbove = true
+        config.handChannels[1].expressionGate = .leftEye
+        config.handChannels[1].expressionGateWhenAbove = false
+
+        let left = TrackedHandState(detected: true, screenPosition: SIMD2<Float>(0.2, 0.5), distanceMeters: 0.3)
+        let right = TrackedHandState(detected: true, screenPosition: SIMD2<Float>(0.8, 0.5), distanceMeters: 0.5)
+        let hands = HandTrackingSnapshot(primaryHand: left, secondaryHand: right, hands: [left, right], handCount: 2)
+        let eyesOpen = ExpressionState(
+            detected: true,
+            faceTracked: true,
+            eyesTracked: true,
+            leftEyeOpenness: 0.9
+        )
+        let openOutput = SoundscapeMappingBuilder.buildControlPacket(
             config: config,
             motion: MotionAnalysisSnapshot(),
             hands: hands,
             orchestraVoices: [],
-            impulseID: 2
-        ).packet.voice0
+            expression: eyesOpen,
+            impulseID: 1
+        ).packet
+        XCTAssertTrue(openOutput.voice0.active)
+        XCTAssertFalse(openOutput.voice1.active)
 
-        XCTAssertNotEqual(pitchMapped.frequencyHz, remapped.frequencyHz,
-                          "Changing the distance route from pitch should stop distance from driving pitch")
-        XCTAssertNotEqual(pitchMapped.cutoffHz, remapped.cutoffHz,
-                          "Changing the height route to filter should make height change filter cutoff")
+        var eyesClosed = eyesOpen
+        eyesClosed.leftEyeOpenness = 0.1
+        let closedOutput = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: hands,
+            orchestraVoices: [],
+            expression: eyesClosed,
+            impulseID: 2
+        ).packet
+        XCTAssertFalse(closedOutput.voice0.active)
+        XCTAssertTrue(closedOutput.voice1.active)
     }
 
     func testHandChannelInterplayDistributesChordPatterns() {
@@ -566,6 +617,7 @@ final class SoundscapeTests: XCTestCase {
 
         XCTAssertNotEqual(interwoven.voice0.frequencyHz, interwoven.voice1.frequencyHz)
         XCTAssertEqual(aligned.voice0.frequencyHz, aligned.voice1.frequencyHz, accuracy: 0.01)
+        XCTAssertFalse(interwoven.voice7.active, "Magic should interweave selected hand voices without adding a fifth sound")
     }
 
     func testThereminSupportsFourVoicesAndPerVoiceArpeggiation() {
@@ -598,6 +650,7 @@ final class SoundscapeTests: XCTestCase {
         XCTAssertTrue(output.packet.voice3.active)
         XCTAssertNotNil(output.arpeggiatorFrequencyHz)
         XCTAssertNotNil(output.arpeggiatorStepID)
+        XCTAssertFalse(output.packet.voice7.active, "Selected Theremin voices should carry the arpeggiator without an extra voice")
     }
 
     func testExpressionModeSmileMajorFrownMinorAndMouthFilter() {
@@ -662,6 +715,66 @@ final class SoundscapeTests: XCTestCase {
         XCTAssertGreaterThan(outFrown.packet.voice1.cutoffHz, outSmile.packet.voice1.cutoffHz * 2.0, "Open mouth should sweep vocal filter cutoff significantly wider")
         XCTAssertGreaterThan(outFrown.packet.voice1.gain, outSmile.packet.voice1.gain, "Open mouth should swell expression volume")
         XCTAssertTrue(outFrown.packet.voice3.active, "Frown should activate deep minor drone voice")
+    }
+
+    func testExpressionVoicesUseIndependentSoundsGatesAndMagicArpeggiation() {
+        var config = SoundscapeMappingBuilder.ConfigSnapshot()
+        config.mode = .expression
+        config.autoEvolveHarmony = false
+        config.synthVoices[0].engine = .ambientPad
+        config.synthVoices[0].expressionGate = .leftEye
+        config.synthVoices[0].expressionGateWhenAbove = true
+        config.synthVoices[0].expressionGateThreshold = 0.6
+        config.synthVoices[1].enabled = true
+        config.synthVoices[1].engine = .physicalModeling
+        config.synthVoices[1].expressionGate = .leftEye
+        config.synthVoices[1].expressionGateWhenAbove = false
+        config.synthVoices[1].expressionGateThreshold = 0.4
+        config.synthVoices[2].enabled = false
+        config.synthVoices[3].enabled = false
+        config.arpeggiator.enabled = true
+        config.arpeggiator.interplayEnabled = true
+
+        var expression = ExpressionState(
+            detected: true,
+            faceTracked: true,
+            eyesTracked: true,
+            leftEyeOpenness: 0.9
+        )
+        let hands = HandTrackingSnapshot(
+            primaryHand: TrackedHandState(detected: true, distanceMeters: 0.3, heightNormalized: 0.8),
+            hands: [TrackedHandState(detected: true, distanceMeters: 0.3, heightNormalized: 0.8)],
+            handCount: 1
+        )
+        let openOutput = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: hands,
+            orchestraVoices: [],
+            expression: expression,
+            sessionElapsed: 0.3,
+            impulseID: 1
+        )
+        XCTAssertTrue(openOutput.packet.voice0.active)
+        XCTAssertFalse(openOutput.packet.voice1.active)
+        XCTAssertEqual(openOutput.packet.voice0.engine, .ambientPad)
+        XCTAssertNotNil(openOutput.arpeggiatorFrequencyHz)
+        XCTAssertFalse(openOutput.packet.voice7.active, "Face voices should carry Magic without adding an extra sound")
+        XCTAssertFalse(openOutput.packet.voice4.active, "Face mode should not add unselected hand sounds")
+
+        expression.leftEyeOpenness = 0.1
+        let closedOutput = SoundscapeMappingBuilder.buildControlPacket(
+            config: config,
+            motion: MotionAnalysisSnapshot(),
+            hands: hands,
+            orchestraVoices: [],
+            expression: expression,
+            sessionElapsed: 0.3,
+            impulseID: 2
+        )
+        XCTAssertFalse(closedOutput.packet.voice0.active)
+        XCTAssertTrue(closedOutput.packet.voice1.active)
+        XCTAssertEqual(closedOutput.packet.voice1.engine, .physicalModeling)
     }
 
     func testFourHandAutoDetectControlsFourSweepingChannelsAndFaceHarmony() {

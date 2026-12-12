@@ -59,6 +59,7 @@ enum SoundscapeMappingBuilder {
         var arpSpeedNorm: Float? = nil
         var engineOverride: SynthEngineType? = nil
         var keyShiftSemitones: Int = 0
+        var expressionAmount: Float = 0.5
     }
 
     private static func applyGestureTarget(
@@ -72,6 +73,8 @@ enum SoundscapeMappingBuilder {
             break
         case .pitch:
             mod.pitchBias += (v - 0.5) * 1.0
+        case .expression:
+            mod.expressionAmount = v
         case .filterCutoff:
             mod.cutoffHz = 180.0 + powf(v, 1.4) * 8200.0
         case .volume:
@@ -133,6 +136,97 @@ enum SoundscapeMappingBuilder {
         case .sparkle:
             return [0, 3, 1, 4, 2, 5, 3, 6][step % 8] % count
         }
+    }
+
+    private static func expressionGateIsOpen(
+        control: ExpressionControl?,
+        whenAbove: Bool,
+        threshold: Float,
+        state: ExpressionState
+    ) -> Bool {
+        guard let control else { return true }
+        guard state.detected else { return false }
+        switch control {
+        case .smile, .frown, .mouth, .leftBrow, .rightBrow, .leftEye, .rightEye:
+            guard state.faceTracked else { return false }
+            if (control == .leftEye || control == .rightEye) && !state.eyesTracked {
+                return false
+            }
+        case .reach, .armSpread, .horizontal:
+            guard state.bodyTracked else { return false }
+        case .headTiltLeft, .headTiltRight:
+            guard state.faceTracked || state.bodyTracked else { return false }
+        }
+        let value = state.value(for: control)
+        return whenAbove ? value >= threshold : value <= threshold
+    }
+
+    private static func expressionGateIsOpen(for channel: HandChannelConfig, state: ExpressionState) -> Bool {
+        expressionGateIsOpen(
+            control: channel.expressionGate,
+            whenAbove: channel.expressionGateWhenAbove,
+            threshold: channel.expressionGateThreshold,
+            state: state
+        )
+    }
+
+    private static func expressionGateIsOpen(for voice: SynthVoiceConfig, state: ExpressionState) -> Bool {
+        expressionGateIsOpen(
+            control: voice.expressionGate,
+            whenAbove: voice.expressionGateWhenAbove,
+            threshold: voice.expressionGateThreshold,
+            state: state
+        )
+    }
+
+    private static func configuredVoiceFrequency(
+        _ baseFrequencyHz: Float,
+        voice: SynthVoiceConfig,
+        chordIntervals: [Int],
+        harmonyEnabled: Bool
+    ) -> Float {
+        let degree = min(max(0, voice.chordDegree), max(0, chordIntervals.count - 1))
+        let chordOffset = harmonyEnabled && !chordIntervals.isEmpty ? chordIntervals[degree] : 0
+        let octaveOffset = max(-3, min(3, voice.octaveOffset))
+        return MusicalPitchMapper.midiToFrequency(
+            MusicalPitchMapper.frequencyToMIDI(baseFrequencyHz) + Float(chordOffset + octaveOffset * 12)
+        )
+    }
+
+    private static func arpeggiatedVoice(
+        _ baseFrequencyHz: Float,
+        voice: SynthVoiceConfig,
+        voiceIndex: Int,
+        config: ConfigSnapshot,
+        chordIntervals: [Int],
+        sessionElapsed: TimeInterval
+    ) -> (frequencyHz: Float, gainScale: Float, stepID: UInt32?) {
+        let useGlobal = config.arpeggiator.enabled
+        guard (useGlobal || voice.arpeggiatorEnabled), !chordIntervals.isEmpty else {
+            return (baseFrequencyHz, 1, nil)
+        }
+
+        let bpm = max(55, min(190, useGlobal ? config.arpeggiator.bpm : voice.arpeggiatorBPM))
+        let interplay = useGlobal && config.arpeggiator.interplayEnabled
+        let phaseOffset = interplay ? Double(voiceIndex) * 0.5 : 0
+        let exactStep = max(0, sessionElapsed * Double(bpm / 30) + phaseOffset)
+        let step = Int(floor(exactStep))
+        let stepFraction = Float(exactStep - floor(exactStep))
+        let pattern: ArpPattern
+        if useGlobal {
+            let patterns = ArpPattern.allCases
+            let basePattern = patterns.firstIndex(of: config.arpeggiator.pattern) ?? 0
+            pattern = patterns[(basePattern + (interplay ? voiceIndex : 0)) % patterns.count]
+        } else {
+            pattern = voice.arpeggiatorPattern
+        }
+        let degree = arpDegree(for: step, pattern: pattern, count: chordIntervals.count)
+        let semitone = chordIntervals[degree]
+        let frequencyHz = MusicalPitchMapper.midiToFrequency(
+            MusicalPitchMapper.frequencyToMIDI(baseFrequencyHz) + Float(semitone)
+        )
+        let stepID = UInt32(truncatingIfNeeded: step) &+ UInt32(voiceIndex * 10000) &+ 1
+        return (frequencyHz, max(0.22, expf(-stepFraction * 1.8)), stepID)
     }
 
     static func buildControlPacket(
@@ -406,28 +500,19 @@ enum SoundscapeMappingBuilder {
                 let fingersNorm = max(0, min(1, Float(activeHand.fingerCount) / 5.0))
                 let sizeNorm = max(0, min(1, activeHand.handSize))
 
-                var pitchNorm = config.gestureMapping.handDistanceTarget == .pitch ? distNorm : 0.5
                 var mod = GestureModState(
                     cutoffHz: 300.0 + heightNorm * 1800.0 + activeHand.pinchOpenness * 600.0,
-                    gain: config.gestureMapping.handHeightTarget == .volume
-                        ? max(0.08, min(0.92, volumeNorm * 0.92))
-                        : max(0.08, min(0.92, 0.72 * 0.92)),
+                    gain: max(0.08, min(0.92, volumeNorm * 0.92)),
                     resonance: config.thereminResonance,
                     vibrato: min(1.35, activeHand.velocity * 0.42),
                     echoAmt: packet.effects.echo.amount,
                     reverbAmt: packet.effects.reverb.amount
                 )
 
-                if config.gestureMapping.handDistanceTarget != .pitch {
-                    applyGestureTarget(config.gestureMapping.handDistanceTarget, value: distNorm, mod: &mod)
-                }
-                if config.gestureMapping.handHeightTarget != .volume {
-                    applyGestureTarget(config.gestureMapping.handHeightTarget, value: heightNorm, mod: &mod)
-                }
                 applyGestureTarget(config.gestureMapping.fingerCountTarget, value: fingersNorm, mod: &mod)
                 applyGestureTarget(config.gestureMapping.handSizeTarget, value: sizeNorm, mod: &mod)
-                if hands.handCount >= 2 {
-                    applyGestureTarget(config.gestureMapping.twoHandSpreadTarget, value: hands.twoHandSpread, mod: &mod)
+                if hands.handCount >= 2 && config.gestureMapping.twoHandSpreadTarget == .expression {
+                    applyGestureTarget(.expression, value: hands.twoHandSpread, mod: &mod)
                 }
 
                 if expression.detected {
@@ -447,7 +532,7 @@ enum SoundscapeMappingBuilder {
                 gestureKeyShift = mod.keyShiftSemitones
                 gestureEngineOverride = mod.engineOverride
 
-                let finalPitchNorm = max(0, min(1, pitchNorm + mod.pitchBias * 0.35))
+                let finalPitchNorm = max(0, min(1, distNorm + mod.pitchBias * 0.35))
                 let rawHz = MusicalPitchMapper.exponentialFrequency(
                     normalized: finalPitchNorm,
                     minHz: config.thereminMinFrequencyHz,
@@ -471,7 +556,7 @@ enum SoundscapeMappingBuilder {
                 v0.gain = mod.gain
                 v0.cutoffHz = mod.cutoffHz
                 v0.resonance = mod.resonance
-                v0.timbre = max(0.15, min(0.95, 0.25 + sizeNorm * 0.45 + fingersNorm * 0.30))
+                v0.timbre = max(0.15, min(0.95, 0.25 + sizeNorm * 0.45 + fingersNorm * 0.30 + (mod.expressionAmount - 0.5) * 0.24))
                 v0.vibratoDepth = mod.vibrato
                 v0.vibratoRateHz = 5.2
                 v0.pan = (activeHand.screenPosition.x - 0.5) * 1.4
@@ -495,17 +580,27 @@ enum SoundscapeMappingBuilder {
                     var gain = mod.gain * max(0, min(1, voiceConfig.volume))
                     var stepID: UInt32?
 
-                    let useInterplay = config.arpeggiator.enabled && config.arpeggiator.interplayEnabled
-                    if (voiceConfig.arpeggiatorEnabled || useInterplay) && !chordIntervals.isEmpty {
-                        let requestedBPM = voiceConfig.arpeggiatorEnabled
-                            ? voiceConfig.arpeggiatorBPM
-                            : config.arpeggiator.bpm
+                    let useGlobalArpeggiator = config.arpeggiator.enabled
+                    let useInterplay = useGlobalArpeggiator && config.arpeggiator.interplayEnabled
+                    if (voiceConfig.arpeggiatorEnabled || useGlobalArpeggiator) && !chordIntervals.isEmpty {
+                        let requestedBPM = useGlobalArpeggiator
+                            ? config.arpeggiator.bpm
+                            : voiceConfig.arpeggiatorBPM
                         let bpm = max(55, min(190, requestedBPM))
                         let phaseOffset = useInterplay ? Double(voiceIndex) * 0.5 : 0
                         let exactStep = max(0, sessionElapsed * Double(bpm / 30) + phaseOffset)
                         let step = Int(floor(exactStep))
                         let stepFraction = Float(exactStep - floor(exactStep))
-                        let arpDegree = arpDegree(for: step, pattern: voiceConfig.arpeggiatorPattern, count: chordIntervals.count)
+                        let pattern: ArpPattern
+                        if useGlobalArpeggiator {
+                            let patterns = ArpPattern.allCases
+                            let basePattern = patterns.firstIndex(of: config.arpeggiator.pattern) ?? 0
+                            let patternIndex = useInterplay ? voiceIndex : 0
+                            pattern = patterns[(basePattern + patternIndex) % patterns.count]
+                        } else {
+                            pattern = voiceConfig.arpeggiatorPattern
+                        }
+                        let arpDegree = arpDegree(for: step, pattern: pattern, count: chordIntervals.count)
                         let interval = config.harmonyEnabled ? chordIntervals[arpDegree] : 0
                         frequencyHz = MusicalPitchMapper.midiToFrequency(
                             baseMidi + Float(interval + octaveOffset * 12)
@@ -535,7 +630,6 @@ enum SoundscapeMappingBuilder {
 
         case .dualHandTheremin:
             packet.bypassEffectsForRawMode = false
-            let maxD = max(config.thereminNearMeters + 0.05, config.thereminFarMeters)
 
             let resolvedHands: [TrackedHandState]
             if !touchHands.isEmpty {
@@ -548,44 +642,35 @@ enum SoundscapeMappingBuilder {
                 resolvedHands = [hands.primaryHand, hands.secondaryHand].filter(\.detected)
             }
 
-            let mouthFilterBoost: Float = expression.detected ? expression.mouthOpenAmount * 2400.0 : 0.0
             let xSorted = resolvedHands.sorted { $0.screenPosition.x < $1.screenPosition.x }
             let channelCount = max(1, min(4, config.handChannelCount))
+            let mouthFilterBoost: Float = expression.detected ? expression.mouthOpenAmount * 2400.0 : 0.0
             var maxAccel: Float = 0
             var topGain: Float = -1
 
             for (channelIndex, hand) in xSorted.prefix(channelCount).enumerated() {
                 guard channelIndex < config.handChannels.count else { continue }
                 let channel = config.handChannels[channelIndex]
-                guard channel.enabled else { continue }
+                guard channel.enabled, expressionGateIsOpen(for: channel, state: expression) else { continue }
 
                 let distanceNorm = normalizedHandDistance(
                     hand.distanceMeters,
                     near: config.thereminNearMeters,
-                    far: maxD,
+                    far: config.thereminFarMeters,
                     closerRaisesPitch: config.closerRaisesPitch
                 )
                 let heightNorm = max(0, min(1, hand.heightNormalized))
+                let spreadNorm = xSorted.count > 1 ? max(0, min(1, hands.twoHandSpread)) : 0.5
                 var mod = GestureModState(
                     cutoffHz: 1500.0 + mouthFilterBoost,
-                    gain: config.gestureMapping.handHeightTarget == .volume
-                        ? 0.14 + heightNorm * 0.78
-                        : 0.72,
+                    gain: 0.14 + heightNorm * 0.78,
                     resonance: 0.25,
                     vibrato: min(1.3, hand.velocity * 0.30),
                     echoAmt: packet.effects.echo.amount,
                     reverbAmt: packet.effects.reverb.amount
                 )
-                if config.gestureMapping.handDistanceTarget != .pitch {
-                    applyGestureTarget(config.gestureMapping.handDistanceTarget, value: distanceNorm, mod: &mod)
-                }
-                if config.gestureMapping.handHeightTarget != .volume {
-                    applyGestureTarget(config.gestureMapping.handHeightTarget, value: heightNorm, mod: &mod)
-                }
-                applyGestureTarget(config.gestureMapping.fingerCountTarget, value: Float(hand.fingerCount) / 5.0, mod: &mod)
-                applyGestureTarget(config.gestureMapping.handSizeTarget, value: hand.handSize, mod: &mod)
-                if xSorted.count > 1 {
-                    applyGestureTarget(config.gestureMapping.twoHandSpreadTarget, value: hands.twoHandSpread, mod: &mod)
+                if xSorted.count > 1 && config.gestureMapping.twoHandSpreadTarget == .expression {
+                    applyGestureTarget(.expression, value: spreadNorm, mod: &mod)
                 }
                 if expression.detected {
                     applyGestureTarget(config.gestureMapping.mouthOpenTarget, value: expression.mouthOpenAmount, mod: &mod)
@@ -603,9 +688,8 @@ enum SoundscapeMappingBuilder {
                 gestureKeyShift = mod.keyShiftSemitones
                 gestureEngineOverride = mod.engineOverride
 
-                let pitchNorm = config.gestureMapping.handDistanceTarget == .pitch ? distanceNorm : 0.5
                 let rawHz = MusicalPitchMapper.exponentialFrequency(
-                    normalized: pitchNorm,
+                    normalized: distanceNorm,
                     minHz: 130.81,
                     octaves: 2.8
                 ) * powf(2.0, Float(channel.octaveOffset))
@@ -629,15 +713,15 @@ enum SoundscapeMappingBuilder {
                 let chordIntervals = chord.chordIntervals
                 let degree = min(max(0, channel.chordDegree), max(0, chordIntervals.count - 1))
                 var chordOffset = config.harmonyEnabled && !chordIntervals.isEmpty ? chordIntervals[degree] : 0
-                if config.harmonyEnabled
-                    && config.arpeggiator.enabled
-                    && config.arpeggiator.interplayEnabled
-                    && !chordIntervals.isEmpty {
-                    let patterns: [ArpPattern] = [.up, .upDown, .shimmer, .sparkle]
+                if config.arpeggiator.enabled && !chordIntervals.isEmpty {
+                    let patterns = ArpPattern.allCases
                     let bpm = max(55, min(190, config.arpeggiator.bpm))
-                    let phase = Double(sessionElapsed) * Double(bpm / 30) + Double(channelIndex) * 0.5
+                    let patternIndex = config.arpeggiator.interplayEnabled ? channelIndex : 0
+                    let phaseOffset = config.arpeggiator.interplayEnabled ? Double(channelIndex) * 0.5 : 0
+                    let phase = Double(sessionElapsed) * Double(bpm / 30) + phaseOffset
                     let step = Int(floor(max(0, phase)))
-                    let pattern = patterns[channelIndex % patterns.count]
+                    let basePattern = patterns.firstIndex(of: config.arpeggiator.pattern) ?? 0
+                    let pattern = patterns[(basePattern + patternIndex) % patterns.count]
                     let arpDegree = arpDegree(for: step, pattern: pattern, count: chordIntervals.count)
                     chordOffset = chordIntervals[arpDegree]
                 }
@@ -653,7 +737,7 @@ enum SoundscapeMappingBuilder {
                 voice.gain = gain
                 voice.cutoffHz = mod.cutoffHz
                 voice.resonance = mod.resonance
-                voice.timbre = max(0.15, min(0.95, hand.pinchOpenness))
+                voice.timbre = max(0.15, min(0.95, 0.5 + (mod.expressionAmount - 0.5) * 0.24))
                 voice.vibratoDepth = mod.vibrato
                 voice.vibratoRateHz = 5.2
                 voice.pan = max(-0.95, min(0.95, (hand.screenPosition.x - 0.5) * 1.9))
@@ -744,12 +828,18 @@ enum SoundscapeMappingBuilder {
                 : activeExpr.headTilt * 0.45
 
             // Voice 0: Warm evolving chord foundation pad (widens with Wide Horizon / Wing stances)
-            let padFreq = HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 0, octave: 3)
+            let voice0Config = config.synthVoices[0]
+            let padFreq = configuredVoiceFrequency(
+                HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 0, octave: 3),
+                voice: voice0Config,
+                chordIntervals: chord.chordIntervals,
+                harmonyEnabled: config.harmonyEnabled
+            )
             var v0 = VoiceControlTarget()
-            v0.active = true
-            v0.engine = .ambientPad
+            v0.active = voice0Config.enabled && expressionGateIsOpen(for: voice0Config, state: activeExpr)
+            v0.engine = voice0Config.engine
             v0.frequencyHz = padFreq
-            v0.gain = min(0.60, (0.20 + mouth * 0.32 + smile * 0.14 + armLiftNorm * 0.16) * presence)
+            v0.gain = min(0.60, (0.20 + mouth * 0.32 + smile * 0.14 + armLiftNorm * 0.16) * presence * voice0Config.volume)
             v0.cutoffHz = 450.0 + mouth * 4800.0 + activeExpr.armSpread * 1800.0 + armLiftNorm * 1400.0
             v0.resonance = 0.25 + elbowSharpness * 0.32
             v0.timbre = max(0.20, min(0.95, 0.32 + mouth * 0.45 + smile * 0.22 + armLiftNorm * 0.18))
@@ -788,7 +878,9 @@ enum SoundscapeMappingBuilder {
             }
 
             var v1 = VoiceControlTarget()
-            v1.active = activeExpr.detected
+            let voice1Config = config.synthVoices[1]
+            v1.active = voice1Config.enabled
+                && expressionGateIsOpen(for: voice1Config, state: activeExpr)
             let rearBoost: Float = activeExpr.source == .rearPerson ? (0.38 + reach * 0.28 + activeExpr.bodyEnergy * 0.22) : 0
             let horizFilter = activeExpr.source == .rearPerson ? (360.0 + horizNorm * 5800.0 + reach * 1200.0) : 0
             var mod = GestureModState(
@@ -835,7 +927,24 @@ enum SoundscapeMappingBuilder {
             // Mirror dramatic cutoff/gain modulation onto Voice 0 pad so opening mouth sweeps the full sound
             v0.cutoffHz = max(180.0, min(8400.0, mod.cutoffHz * 0.82))
             v0.resonance = mod.resonance
-            v0.gain = min(0.65, max(0.08, mod.gain * 0.58))
+            let voice0Arp = arpeggiatedVoice(
+                v0.frequencyHz,
+                voice: voice0Config,
+                voiceIndex: 0,
+                config: config,
+                chordIntervals: chord.chordIntervals,
+                sessionElapsed: sessionElapsed
+            )
+            v0.frequencyHz = voice0Arp.frequencyHz
+            v0.gain = min(0.65, max(0, mod.gain * 0.58 * voice0Config.volume)) * voice0Arp.gainScale
+            if let stepID = voice0Arp.stepID {
+                v0.impulseID = stepID
+                v0.impulseStrength = v0.gain
+                if v0.active {
+                    midiArpeggiatorFrequencyHz = voice0Arp.frequencyHz
+                    midiArpeggiatorStepID = stepID
+                }
+            }
             packet[0] = v0
 
             let exprRoot = (activeRoot + mod.keyShiftSemitones) % 12
@@ -843,12 +952,40 @@ enum SoundscapeMappingBuilder {
                 ? MusicalPitchMapper.mapFrequency(choirFreq * powf(2.0, mod.pitchBias * 0.75), scale: activeScale, rootSemitone: exprRoot, customPitchClasses: config.customPitchClasses, quantizeAmount: max(0.82, config.pitchQuantizeAmount))
                 : choirFreq
 
-            v1.engine = mod.engineOverride ?? config.selectedEngine
-            v1.frequencyHz = finalChoirFreq
-            v1.gain = mod.gain
+            v1.engine = mod.engineOverride ?? voice1Config.engine
+            v1.frequencyHz = configuredVoiceFrequency(
+                finalChoirFreq,
+                voice: voice1Config,
+                chordIntervals: chord.chordIntervals,
+                harmonyEnabled: config.harmonyEnabled
+            )
+            let voice1Arp = arpeggiatedVoice(
+                v1.frequencyHz,
+                voice: voice1Config,
+                voiceIndex: 1,
+                config: config,
+                chordIntervals: chord.chordIntervals,
+                sessionElapsed: sessionElapsed
+            )
+            v1.frequencyHz = voice1Arp.frequencyHz
+            v1.gain = mod.gain * voice1Config.volume * voice1Arp.gainScale
+            if v1.active, let stepID = voice1Arp.stepID, midiArpeggiatorFrequencyHz == nil {
+                v1.impulseID = stepID
+                v1.impulseStrength = v1.gain
+                midiArpeggiatorFrequencyHz = voice1Arp.frequencyHz
+                midiArpeggiatorStepID = stepID
+            }
             v1.cutoffHz = mod.cutoffHz
             v1.resonance = mod.resonance
-            v1.timbre = max(0.12, min(0.95, mouth * 0.72 + smile * 0.18 + elbowSharpness * 0.22 + (activeExpr.source == .rearPerson ? reach * 0.45 : 0)))
+            v1.timbre = max(
+                0.12,
+                min(
+                    0.95,
+                    mouth * 0.72 + smile * 0.18 + elbowSharpness * 0.22
+                        + (activeExpr.source == .rearPerson ? reach * 0.45 : 0)
+                        + (mod.expressionAmount - 0.5) * 0.24
+                )
+            )
             v1.vibratoDepth = mod.vibrato
             v1.pan = activeExpr.source == .rearPerson ? horiz * 0.90 : stanceAsymPan
             v1.pitchGlideRate = activeExpr.source == .rearPerson ? 0.0015 : 0.0004
@@ -857,45 +994,77 @@ enum SoundscapeMappingBuilder {
 
             // Voice 2: Upper-octave shimmer bells lifted by raised eyebrows, Skyward stance, or arm lift
             let shimmerEnergy = max(brow, max(armLiftNorm > 0.6 ? (armLiftNorm - 0.6) * 2.2 : 0, activeExpr.armHeight > 0.55 ? (activeExpr.armHeight - 0.55) * 2.0 : 0))
-            if shimmerEnergy > 0.15 {
+            let voice2Config = config.synthVoices[2]
+            if voice2Config.enabled && expressionGateIsOpen(for: voice2Config, state: activeExpr) {
                 var v2 = VoiceControlTarget()
                 v2.active = true
-                v2.engine = .bell
-                v2.frequencyHz = HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 4, octave: 5)
-                v2.gain = min(0.42, shimmerEnergy * 0.45)
+                v2.engine = voice2Config.engine
+                v2.frequencyHz = configuredVoiceFrequency(
+                    HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 0, octave: 5),
+                    voice: voice2Config,
+                    chordIntervals: chord.chordIntervals,
+                    harmonyEnabled: config.harmonyEnabled
+                )
+                let voice2Arp = arpeggiatedVoice(
+                    v2.frequencyHz,
+                    voice: voice2Config,
+                    voiceIndex: 2,
+                    config: config,
+                    chordIntervals: chord.chordIntervals,
+                    sessionElapsed: sessionElapsed
+                )
+                v2.frequencyHz = voice2Arp.frequencyHz
+                v2.gain = min(0.42, mod.gain) * voice2Config.volume * voice2Arp.gainScale
+                if let stepID = voice2Arp.stepID, midiArpeggiatorFrequencyHz == nil {
+                    v2.impulseID = stepID
+                    v2.impulseStrength = v2.gain
+                    midiArpeggiatorFrequencyHz = voice2Arp.frequencyHz
+                    midiArpeggiatorStepID = stepID
+                }
                 v2.cutoffHz = 5200
                 v2.timbre = 0.65
                 v2.pan = -stanceAsymPan * 0.6
-                v2.impulseID = impulseID
-                v2.impulseStrength = shimmerEnergy
+                if voice2Arp.stepID == nil {
+                    v2.impulseID = impulseID
+                    v2.impulseStrength = shimmerEnergy
+                } else {
+                    v2.impulseStrength = max(shimmerEnergy, v2.gain)
+                }
                 packet[2] = v2
             }
 
             // Voice 3: Deep minor/sadness cello drone foundation when frowning
-            if frown > 0.12 {
+            let voice3Config = config.synthVoices[3]
+            if voice3Config.enabled && expressionGateIsOpen(for: voice3Config, state: activeExpr) {
                 var v3 = VoiceControlTarget()
                 v3.active = true
-                v3.engine = .drone
-                v3.frequencyHz = HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 0, octave: 2)
-                v3.gain = min(0.48, 0.16 + frown * 0.35)
+                v3.engine = voice3Config.engine
+                v3.frequencyHz = configuredVoiceFrequency(
+                    HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 0, octave: 2),
+                    voice: voice3Config,
+                    chordIntervals: chord.chordIntervals,
+                    harmonyEnabled: config.harmonyEnabled
+                )
+                let voice3Arp = arpeggiatedVoice(
+                    v3.frequencyHz,
+                    voice: voice3Config,
+                    voiceIndex: 3,
+                    config: config,
+                    chordIntervals: chord.chordIntervals,
+                    sessionElapsed: sessionElapsed
+                )
+                v3.frequencyHz = voice3Arp.frequencyHz
+                v3.gain = min(0.48, mod.gain) * voice3Config.volume * voice3Arp.gainScale
+                if let stepID = voice3Arp.stepID, midiArpeggiatorFrequencyHz == nil {
+                    v3.impulseID = stepID
+                    v3.impulseStrength = v3.gain
+                    midiArpeggiatorFrequencyHz = voice3Arp.frequencyHz
+                    midiArpeggiatorStepID = stepID
+                }
                 v3.cutoffHz = 480 + mouth * 1200
                 v3.timbre = min(0.7, frown * 0.8)
                 v3.pitchGlideRate = 0.00025
                 packet[3] = v3
-            }
-
-            // Optional hands in front of TrueDepth layer extra expressive melodies on slots 4...6
-            for (hIdx, hand) in hands.hands.prefix(3).enumerated() where hand.detected {
-                var hv = VoiceControlTarget()
-                hv.active = true
-                hv.engine = (hIdx % 2 == 0) ? .granularSynth : .physicalModeling
-                hv.frequencyHz = HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: (hIdx + 2) % 5, octave: 4 + (hIdx % 2))
-                hv.gain = min(0.42, 0.14 + hand.heightNormalized * 0.35)
-                hv.cutoffHz = 1200 + hand.heightNormalized * 4200
-                hv.timbre = hand.pinchOpenness
-                hv.pan = (hand.screenPosition.x - 0.5) * 1.6
-                hv.pitchGlideRate = 0.0005
-                packet[4 + hIdx] = hv
             }
 
             if config.expressionPitchMonitor {
@@ -929,8 +1098,11 @@ enum SoundscapeMappingBuilder {
 
         // Voice 7: Resonant Frequency-Sweep Arpeggiator (active when enabled or driven by Arp Speed gesture)
         let isRawMotionOnly = (config.mode == .motionSonification && config.sonificationStyle == .rawReality)
+        let arpeggiatesSelectedVoices = config.mode == .theremin
+            || config.mode == .dualHandTheremin
+            || config.mode == .expression
         let gestureWantsArp = (gestureArpSpeedNorm ?? 0) > 0.12
-        if (config.arpeggiator.enabled || gestureWantsArp) && !isRawMotionOnly {
+        if (config.arpeggiator.enabled || gestureWantsArp) && !isRawMotionOnly && !arpeggiatesSelectedVoices {
             let elbowSharp: Float = expression.poseAngles.valid
                 ? max(0, min(1, (165.0 - min(expression.poseAngles.leftElbowBendDeg, expression.poseAngles.rightElbowBendDeg)) / 110.0))
                 : 0
@@ -1069,7 +1241,7 @@ private final class SoundscapePipelineBridge: @unchecked Sendable {
 @MainActor
 final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelegate {
     // Instrument Controls
-    @Published var mode: SoundscapeMode = .theremin {
+    @Published var mode: SoundscapeMode = .expression {
         didSet {
             syncConfigSnapshot()
             if oldValue != mode && !isApplyingPerformanceSelection {
@@ -1314,7 +1486,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         let fxPool: [GestureEffectTarget] = [.filterCutoff, .pitch, .echo, .reverb, .resonance, .vibrato, .arpSpeed, .synthEngine, .musicalKey]
         gestureMapping.fingerCountTarget = fxPool.randomElement() ?? .filterCutoff
         gestureMapping.handSizeTarget = fxPool.randomElement() ?? .resonance
-        gestureMapping.twoHandSpreadTarget = fxPool.randomElement() ?? .filterCutoff
+        gestureMapping.twoHandSpreadTarget = .expression
         gestureMapping.mouthOpenTarget = fxPool.randomElement() ?? .filterCutoff
         gestureMapping.smileTarget = fxPool.randomElement() ?? .echo
         gestureMapping.browRaiseTarget = fxPool.randomElement() ?? .reverb
@@ -1325,11 +1497,13 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     func applyVibe(_ vibe: SynthVibe) {
         var rack = AudioEffectsRack()
         var voices = synthVoices
+        var channelEngines: [SynthEngineType]
         for index in voices.indices {
             voices[index].arpeggiatorEnabled = false
         }
         switch vibe {
         case .warm:
+            channelEngines = [.analogSynth, .ambientPad, .analogSynth, .bell]
             selectedEngine = .analogSynth
             voices[0].engine = .analogSynth
             voices[1].engine = .ambientPad
@@ -1339,7 +1513,9 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             rack.echo = AudioEffectSlot(enabled: true, amount: 0.12, motionMod: 0.10)
             rack.chorus = AudioEffectSlot(enabled: true, amount: 0.16, motionMod: 0.10)
             arpeggiator.enabled = false
+            arpeggiator.interplayEnabled = false
         case .space:
+            channelEngines = [.ambientPad, .choir, .granularSynth, .drone]
             selectedEngine = .ambientPad
             voices[0].engine = .ambientPad
             voices[1].engine = .choir
@@ -1350,7 +1526,9 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             rack.delay = AudioEffectSlot(enabled: true, amount: 0.20, motionMod: 0.12)
             rack.chorus = AudioEffectSlot(enabled: true, amount: 0.32, motionMod: 0.12)
             arpeggiator.enabled = false
+            arpeggiator.interplayEnabled = false
         case .glass:
+            channelEngines = [.wavetable, .bell, .granularSynth, .choir]
             selectedEngine = .wavetable
             voices[0].engine = .wavetable
             voices[1].engine = .bell
@@ -1361,7 +1539,9 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             rack.chorus = AudioEffectSlot(enabled: true, amount: 0.38, motionMod: 0.12)
             rack.phaser = AudioEffectSlot(enabled: true, amount: 0.14, motionMod: 0.08)
             arpeggiator.enabled = false
+            arpeggiator.interplayEnabled = false
         case .pulse:
+            channelEngines = [.fmSynth, .analogSynth, .wavetable, .bell]
             selectedEngine = .fmSynth
             voices[0].engine = .fmSynth
             voices[1].engine = .analogSynth
@@ -1373,9 +1553,15 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             rack.chorus = AudioEffectSlot(enabled: true, amount: 0.18, motionMod: 0.08)
             rack.autoPan = AudioEffectSlot(enabled: true, amount: 0.22, motionMod: 0.12)
             arpeggiator.enabled = true
+            arpeggiator.interplayEnabled = true
             arpeggiator.pattern = .upDown
             arpeggiator.bpm = 112
         }
+        var channels = handChannels
+        for index in channels.indices where index < channelEngines.count {
+            channels[index].engine = channelEngines[index]
+        }
+        handChannels = channels
         synthVoices = voices
         effects = rack
         selectedVibe = vibe
