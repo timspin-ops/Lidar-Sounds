@@ -177,43 +177,8 @@ struct FaceMapperSheet: View {
                 let size = geo.size
                 ZStack {
                     faceOutlineCanvas
-
                     ForEach(FaceRegion.allCases) { region in
-                        let pt = region.anchorNormalized
-                        let isSelected = selectedRegion == region
-                        let badge = badgeText(for: region)
-                        let activeGlow = liveValue(for: region.availableControls[0])
-
-                        Button {
-                            selectedRegion = region
-                            selectedSource = region.availableControls[0]
-                        } label: {
-                            VStack(spacing: 2) {
-                                ZStack {
-                                    Circle()
-                                        .fill(region.defaultColor.opacity(isSelected ? 0.34 : 0.14 + Double(activeGlow) * 0.18))
-                                        .frame(width: isSelected ? 34 : 26, height: isSelected ? 34 : 26)
-                                    Circle()
-                                        .stroke(isSelected ? Color.white : region.defaultColor, lineWidth: isSelected ? 2.0 : 1.1)
-                                        .frame(width: isSelected ? 34 : 26, height: isSelected ? 34 : 26)
-                                    Circle()
-                                        .fill(region.defaultColor)
-                                        .frame(width: 7, height: 7)
-                                }
-                                if !badge.isEmpty || isSelected {
-                                    Text(badge.isEmpty ? regionShortLabel(region) : badge)
-                                        .font(.system(size: 8, weight: .black, design: .monospaced))
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 2)
-                                        .background(Color.black.opacity(0.75), in: Capsule())
-                                        .overlay(Capsule().stroke(region.defaultColor.opacity(0.6), lineWidth: 0.6))
-                                        .foregroundStyle(.white)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .position(x: pt.x * size.width, y: pt.y * size.height)
+                        hotspotButton(for: region, in: size)
                     }
                 }
             }
@@ -223,6 +188,48 @@ struct FaceMapperSheet: View {
         }
         .padding(12)
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func hotspotButton(for region: FaceRegion, in size: CGSize) -> some View {
+        let pt = region.anchorNormalized
+        let isSelected = selectedRegion == region
+        let badge = badgeText(for: region)
+        let activeGlow = liveValue(for: region.availableControls[0])
+        let ringSize: CGFloat = isSelected ? 34 : 26
+        let fillOpacity: Double = isSelected ? 0.34 : (0.14 + Double(activeGlow) * 0.18)
+        let strokeColor: Color = isSelected ? .white : region.defaultColor
+        let strokeWidth: CGFloat = isSelected ? 2.0 : 1.1
+
+        return Button {
+            selectedRegion = region
+            selectedSource = region.availableControls[0]
+        } label: {
+            VStack(spacing: 2) {
+                ZStack {
+                    Circle()
+                        .fill(region.defaultColor.opacity(fillOpacity))
+                        .frame(width: ringSize, height: ringSize)
+                    Circle()
+                        .stroke(strokeColor, lineWidth: strokeWidth)
+                        .frame(width: ringSize, height: ringSize)
+                    Circle()
+                        .fill(region.defaultColor)
+                        .frame(width: 7, height: 7)
+                }
+                if !badge.isEmpty || isSelected {
+                    Text(badge.isEmpty ? regionShortLabel(region) : badge)
+                        .font(.system(size: 8, weight: .black, design: .monospaced))
+                        .lineLimit(1)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.black.opacity(0.75), in: Capsule())
+                        .overlay(Capsule().stroke(region.defaultColor.opacity(0.6), lineWidth: 0.6))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .position(x: pt.x * size.width, y: pt.y * size.height)
     }
 
     private var faceOutlineCanvas: some View {
