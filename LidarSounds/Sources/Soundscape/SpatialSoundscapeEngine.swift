@@ -958,32 +958,43 @@ enum SoundscapeMappingBuilder {
                     : mappedHz
                 let chordIntervals = chord.chordIntervals
                 let degree = min(max(0, channel.chordDegree), max(0, chordIntervals.count - 1))
-                var chordOffset = config.harmonyEnabled && !chordIntervals.isEmpty ? chordIntervals[degree] : 0
+                var chordOffsetFloat = Float(config.harmonyEnabled && !chordIntervals.isEmpty ? chordIntervals[degree] : 0)
                 let useGlobalArpeggiator = config.arpeggiator.enabled
                     && channel.magicArpeggiatorEnabled
                     && config.arpeggiator.soundDestination.includes(voiceIndex: channelIndex)
                 let requestedBPM = routedArpeggiatorBPM(voiceIndex: channelIndex, changes: routedGestureChanges)
                     ?? gestureArpSpeedNorm.map { 65.0 + $0 * 115.0 }
                 if (useGlobalArpeggiator || channel.arpeggiatorEnabled || requestedBPM != nil) && !chordIntervals.isEmpty {
-                    let patterns = ArpPattern.allCases
-                    let bpm = max(55, min(190, requestedBPM
+                    var stepCfg = config.arpeggiator
+                    stepCfg.bpm = max(55, min(195, requestedBPM
                         ?? (useGlobalArpeggiator ? config.arpeggiator.bpm : channel.arpeggiatorBPM)))
+                    if !useGlobalArpeggiator {
+                        stepCfg.pattern = channel.arpeggiatorPattern
+                        stepCfg.noteCount = chordIntervals.count
+                    }
                     let useInterplay = useGlobalArpeggiator && config.arpeggiator.interplayEnabled
-                    let patternIndex = useInterplay ? channelIndex : 0
-                    let phaseOffset = useInterplay ? Double(channelIndex) * 0.5 : 0
-                    let phase = Double(sessionElapsed) * Double(bpm / 30) + phaseOffset
-                    let step = Int(floor(max(0, phase)))
-                    let selectedPattern = useGlobalArpeggiator ? config.arpeggiator.pattern : channel.arpeggiatorPattern
-                    let basePattern = patterns.firstIndex(of: selectedPattern) ?? 0
-                    let pattern = patterns[(basePattern + patternIndex) % patterns.count]
-                    let noteCount = useGlobalArpeggiator
-                        ? max(1, min(chordIntervals.count, config.arpeggiator.noteCount))
-                        : chordIntervals.count
-                    let arpDegree = arpDegree(for: step, pattern: pattern, count: noteCount)
-                    chordOffset = chordIntervals[arpDegree]
+                    let evalVoiceIdx = useInterplay ? channelIndex : 0
+                    let synthChord = ChordVoicing(
+                        name: "DualHandArp",
+                        rootSemitone: 0,
+                        chordIntervals: chordIntervals,
+                        scale: activeScale,
+                        mood: mood
+                    )
+                    let eval = ArpeggiatorEngine.evaluateStep(
+                        at: sessionElapsed,
+                        config: stepCfg,
+                        chord: synthChord,
+                        voiceIndex: evalVoiceIdx,
+                        interplay: useInterplay,
+                        motionMod: packet.motionIntensity,
+                        expressionMod: mod.expressionAmount
+                    )
+                    let refBase = HarmonicProgressionEngine.chordFrequency(chord: synthChord, degreeIndex: 0, octave: evalVoiceIdx == 0 ? 2 : 3)
+                    chordOffsetFloat = MusicalPitchMapper.frequencyToMIDI(eval.frequencyHz) - MusicalPitchMapper.frequencyToMIDI(refBase)
                 }
                 let frequency = MusicalPitchMapper.midiToFrequency(
-                    MusicalPitchMapper.frequencyToMIDI(tunedHz) + Float(chordOffset)
+                    MusicalPitchMapper.frequencyToMIDI(tunedHz) + chordOffsetFloat
                 )
                 let gain = max(0, min(0.88, mod.gain * channel.volume))
 
