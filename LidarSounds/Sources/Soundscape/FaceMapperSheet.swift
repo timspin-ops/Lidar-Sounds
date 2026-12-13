@@ -38,7 +38,7 @@ struct FaceMapperSheet: View {
             case .eyes: return [.eyeOpenLeft, .blinkLeft, .eyeOpenRight, .blinkRight]
             case .nose: return [.noseWrinkle]
             case .cheeks: return [.smile, .frown, .cheekRaise]
-            case .mouth: return [.mouthOpen, .jawOpen]
+            case .mouth: return [.mouthOpen, .smile, .frown, .jawOpen]
             }
         }
 

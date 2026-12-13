@@ -104,7 +104,7 @@ enum TrackingSourceID: String, CaseIterable, Codable, Identifiable, Hashable, Se
         switch self {
         case .smile: return "Smile"
         case .frown: return "Frown"
-        case .mouthOpen: return "Mouth Open"
+        case .mouthOpen: return "Mouth Size (Open / Tongue)"
         case .jawOpen: return "Jaw Open"
         case .eyebrowRaise: return "Eyebrow Raise"
         case .eyebrowRaiseLeft: return "Eyebrow Raise L"

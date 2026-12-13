@@ -160,6 +160,7 @@ final class ExpressionTracker: @unchecked Sendable {
         let browDownL = shapes[.browDownLeft]?.floatValue ?? 0
         let browDownR = shapes[.browDownRight]?.floatValue ?? 0
         let jawOpen = shapes[.jawOpen]?.floatValue ?? 0
+        let tongueOut = shapes[.tongueOut]?.floatValue ?? 0
         let browUp = shapes[.browInnerUp]?.floatValue ?? 0
         let blinkL = max(0, min(1, shapes[.eyeBlinkLeft]?.floatValue ?? 0))
         let blinkR = max(0, min(1, shapes[.eyeBlinkRight]?.floatValue ?? 0))
@@ -171,7 +172,7 @@ final class ExpressionTracker: @unchecked Sendable {
 
         let rawSmileBase = 0.5 * (smileL + smileR)
         let rawFrown = min(1.0, max(0.5 * (frownL + frownR) * 1.45, 0.5 * (browDownL + browDownR) * 0.95))
-        let rawMouthBase = jawOpen
+        let rawMouthBase = min(1.0, max(jawOpen, jawOpen * 0.65 + tongueOut * 0.85))
         let browOuterLeft = shapes[.browOuterUpLeft]?.floatValue ?? 0
         let browOuterRight = shapes[.browOuterUpRight]?.floatValue ?? 0
         let rawBrowLeft = max(browUp, browOuterLeft)
