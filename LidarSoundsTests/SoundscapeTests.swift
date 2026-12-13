@@ -1423,4 +1423,19 @@ final class SoundscapeTests: XCTestCase {
         XCTAssertTrue(left.allSatisfy(\.isFinite) && right.allSatisfy(\.isFinite))
         XCTAssertGreaterThan(left.map(abs).max() ?? 0, 0.01)
     }
+
+    func testSurgeXTOSCEncodingMatchesOfficialSpec() {
+        let noteOn = ExternalOutputBridge.surgeOSCPacket(forMIDI: [0x90, 60, 100])
+        XCTAssertEqual(noteOn?.address, "/mnote")
+        XCTAssertEqual(noteOn?.floats, [60.0, 100.0])
+
+        let cc = ExternalOutputBridge.surgeOSCPacket(forMIDI: [0xB0, 74, 96])
+        XCTAssertEqual(cc?.address, "/cc")
+        XCTAssertEqual(cc?.floats, [0.0, 74.0, 96.0])
+
+        let bend = ExternalOutputBridge.surgeOSCPacket(forMIDI: [0xE0, 0, 64])
+        XCTAssertEqual(bend?.address, "/pbend")
+        XCTAssertEqual(bend?.floats.first, 0.0)
+        XCTAssertEqual(bend?.floats.last ?? 1.0, 0.0, accuracy: 0.01)
+    }
 }

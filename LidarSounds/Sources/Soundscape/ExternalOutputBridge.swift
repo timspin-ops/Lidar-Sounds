@@ -392,6 +392,12 @@ struct MIDIMappingRule: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+enum OSCFormatMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case surgeXT = "Surge XT"
+    case auralis = "Generic (/auralis)"
+    var id: String { rawValue }
+}
+
 struct MIDIOutputReadout: Identifiable, Equatable, Sendable {
     let id: String
     let label: String
@@ -433,8 +439,9 @@ final class ExternalOutputBridge: ObservableObject {
         }
     }
 
-    @Published var oscHost: String = "192.168.1.100"
+    @Published var oscHost: String = "192.168.0.110"
     @Published var oscPort: String = "9000"
+    @Published var oscFormat: OSCFormatMode = .surgeXT
     @Published var outputRateHz: Int = 20 {
         didSet {
             if ![10, 20, 30, 60].contains(outputRateHz) {
@@ -770,7 +777,12 @@ final class ExternalOutputBridge: ObservableObject {
             batch.append([0xB0 | ch, 120, 0])
             batch.append([0xB0 | ch, 123, 0])
         }
-        sendMIDIBatch(batch)
+        if midiEnabled {
+            sendMIDIBatch(batch)
+        }
+        if oscEnabled && oscFormat == .surgeXT {
+            sendOSC(address: "/allnotesoff", floats: [])
+        }
         lastSentCC.removeAll()
         lastSentBend.removeAll()
         lastSentPressure.removeAll()
@@ -778,56 +790,108 @@ final class ExternalOutputBridge: ObservableObject {
     }
 
     func sendTestNote() {
-        if !midiEnabled { midiEnabled = true }
-        ensureMIDISetup()
-        refreshDestinations()
         let ch = UInt8(max(0, min(15, midiChannel - 1)))
-        sendMIDIBatch([[0x90 | ch, 60, 100]])
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            self?.sendMIDIBatch([[0x80 | ch, 60, 0]])
+        if midiEnabled || !oscEnabled {
+            if !midiEnabled { midiEnabled = true }
+            ensureMIDISetup()
+            refreshDestinations()
+            sendMIDIBatch([[0x90 | ch, 60, 100]])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.sendMIDIBatch([[0x80 | ch, 60, 0]])
+            }
         }
         if oscEnabled {
-            sendOSC(address: "/auralis/test", floats: [1.0])
+            if oscFormat == .surgeXT {
+                sendOSC(address: "/mnote", floats: [60.0, 100.0])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    self?.sendOSC(address: "/mnote", floats: [60.0, 0.0])
+                }
+            } else {
+                sendOSC(address: "/auralis/test", floats: [1.0])
+            }
         }
     }
 
-    /// Sends a single standards-compliant MIDI event for DAW MIDI Learn.
+    /// Sends a single standards-compliant MIDI event (and Surge XT OSC if enabled) for DAW/Synth Learn.
     func sendLearnPulse(for rule: MIDIMappingRule) {
-        if !midiEnabled { midiEnabled = true }
-        ensureMIDISetup()
-        refreshDestinations()
         let ch = UInt8(max(0, min(15, rule.channel - 1)))
         let mpeCh = UInt8(max(1, min(15, rule.channel - 1)))
         let num = UInt8(max(0, min(127, rule.midiNumber)))
+
+        func emit(_ bytes: [UInt8]) {
+            if midiEnabled { sendMIDIBatch([bytes]) }
+            if oscEnabled && oscFormat == .surgeXT {
+                mirrorMIDIToSurgeOSC(bytes)
+            }
+        }
+
+        if !midiEnabled && !oscEnabled { midiEnabled = true }
+        if midiEnabled {
+            ensureMIDISetup()
+            refreshDestinations()
+        }
 
         switch rule.outputType {
         case .disabled:
             break
         case .cc:
-            sendMIDIBatch([[0xB0 | ch, num, 96]])
+            emit([0xB0 | ch, num, 96])
         case .note:
-            sendMIDIBatch([[0x90 | ch, num, 100]])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                self?.sendMIDIBatch([[0x80 | ch, num, 0]])
+            emit([0x90 | ch, num, 100])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                emit([0x80 | ch, num, 0])
             }
         case .pitchBend:
-            sendMIDIBatch([Self.pitchBendBytes(value: 0.78, channel: ch)])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-                self?.sendMIDIBatch([Self.pitchBendBytes(value: 0.5, channel: ch)])
+            emit(Self.pitchBendBytes(value: 0.78, channel: ch))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                emit(Self.pitchBendBytes(value: 0.5, channel: ch))
             }
         case .channelPressure:
-            sendMIDIBatch([[0xD0 | ch, 90]])
+            emit([0xD0 | ch, 90])
         case .polyAftertouch:
-            sendMIDIBatch([[0xA0 | ch, num, 90]])
+            emit([0xA0 | ch, num, 90])
         case .mpePitch:
-            sendMIDIBatch([Self.pitchBendBytes(value: 0.72, channel: mpeCh)])
+            emit(Self.pitchBendBytes(value: 0.72, channel: mpeCh))
         case .mpePressure:
-            sendMIDIBatch([[0xD0 | mpeCh, 90]])
+            emit([0xD0 | mpeCh, 90])
         case .mpeTimbre:
-            sendMIDIBatch([[0xB0 | mpeCh, 74, 96]])
+            emit([0xB0 | mpeCh, 74, 96])
         case .programChange:
-            sendMIDIBatch([[0xC0 | ch, num]])
+            emit([0xC0 | ch, num])
         }
+    }
+
+    nonisolated static func surgeOSCPacket(forMIDI bytes: [UInt8]) -> (address: String, floats: [Float])? {
+        guard !bytes.isEmpty else { return nil }
+        let status = bytes[0] & 0xF0
+        let ch = Float(bytes[0] & 0x0F)
+        let d1 = bytes.count > 1 ? bytes[1] : 0
+        let d2 = bytes.count > 2 ? bytes[2] : 0
+
+        switch status {
+        case 0x90:
+            return ("/mnote", [Float(d1), Float(d2)])
+        case 0x80:
+            return ("/mnote", [Float(d1), 0.0])
+        case 0xB0:
+            if d1 == 120 || d1 == 123 { return ("/allnotesoff", []) }
+            return ("/cc", [ch, Float(d1), Float(d2)])
+        case 0xE0:
+            let bend14 = Int(d1) | (Int(d2) << 7)
+            let offset = max(-1.0, min(1.0, (Float(bend14) - 8192.0) / 8192.0))
+            return ("/pbend", [ch, offset])
+        case 0xD0:
+            return ("/chan_at", [ch, Float(d1)])
+        case 0xA0:
+            return ("/poly_at", [ch, Float(d1), Float(d2)])
+        default:
+            return nil
+        }
+    }
+
+    private func mirrorMIDIToSurgeOSC(_ bytes: [UInt8]) {
+        guard let pkt = Self.surgeOSCPacket(forMIDI: bytes) else { return }
+        sendOSC(address: pkt.address, floats: pkt.floats)
     }
 
     // MARK: - Wi-Fi OSC (UDP, Deadband & Rate-Limited)
@@ -1052,8 +1116,9 @@ final class ExternalOutputBridge: ObservableObject {
         guard now - lastDispatchTimestamp >= interval else { return }
         lastDispatchTimestamp = now
 
-        // Layer 2: User-defined MIDI Rules
-        if midiEnabled {
+        // Layer 2: User-defined MIDI Rules (sent to CoreMIDI/BLE MIDI and/or Surge XT OSC)
+        let wantsRuleEval = midiEnabled || (oscEnabled && oscFormat == .surgeXT)
+        if wantsRuleEval {
             var batch: [[UInt8]] = []
             for rule in rules {
                 guard rule.enabled, rule.outputType != .disabled else {
@@ -1082,12 +1147,19 @@ final class ExternalOutputBridge: ObservableObject {
                 appendMIDIMessages(for: rule, value: smoothed, now: now, into: &batch)
             }
             if !batch.isEmpty {
-                sendMIDIBatch(batch)
+                if midiEnabled {
+                    sendMIDIBatch(batch)
+                }
+                if oscEnabled && oscFormat == .surgeXT {
+                    for msg in batch {
+                        mirrorMIDIToSurgeOSC(msg)
+                    }
+                }
             }
         }
 
-        // Layer 2: Explicit OSC Output (change-detected + deadband filtered)
-        if oscEnabled {
+        // Layer 2: Explicit Generic OSC Output (when in Generic /auralis mode)
+        if oscEnabled && oscFormat == .auralis {
             for (source, value) in activeSources {
                 if Self.shouldEmitOSC(newValue: value, lastValue: lastOSCValues[source], deadband: oscDeadband) {
                     lastOSCValues[source] = value

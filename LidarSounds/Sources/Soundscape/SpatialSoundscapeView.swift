@@ -1469,6 +1469,13 @@ struct SpatialSoundscapeView: View {
         }
     }
 
+    private func expressionControls(for sensor: SensorSourceMode) -> [ExpressionControl] {
+        if sensor == .frontTrueDepth {
+            return [.smile, .frown, .mouth, .leftBrow, .rightBrow, .leftEye, .rightEye, .headTiltLeft, .headTiltRight]
+        }
+        return [.reach, .armSpread, .horizontal, .headTiltLeft, .headTiltRight]
+    }
+
     // MARK: - Two focused instrument interfaces
 
     private var instrumentConsole: some View {
@@ -2220,6 +2227,12 @@ struct SpatialSoundscapeView: View {
                     Toggle("Wi-Fi OSC Streaming", isOn: $externalOutput.oscEnabled)
                         .font(.system(size: 10, weight: .semibold))
                         .tint(.mint)
+                    Picker("OSC Format", selection: $externalOutput.oscFormat) {
+                        ForEach(OSCFormatMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
                     HStack(spacing: 7) {
                         Text("DEADBAND")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))

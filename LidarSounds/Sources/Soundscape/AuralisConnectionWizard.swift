@@ -250,14 +250,21 @@ struct AuralisConnectionWizard: View {
 
             case .wifiOSC:
                 infoBox(
-                    title: "Wi-Fi OSC (PC / Mac / iPad Modular)",
+                    title: "Wi-Fi OSC (Surge XT / VCV Rack / Modular)",
                     items: [
-                        "Works with: VCV Rack 2 (Free), Pure Data, TouchOSC, Max/MSP, Reaper OSC.",
-                        "1. Put iPhone and computer/iPad on the exact same Wi-Fi network.",
-                        "2. Enter your computer/iPad IP address and UDP port (default 9000) below.",
-                        "3. Streams change-filtered controls: /auralis/smile, /auralis/mouthOpen, /auralis/eyebrowRaise, /auralis/headYaw, /auralis/headPitch, /auralis/headRoll, /auralis/blinkLeft, /auralis/blinkRight."
+                        "Works directly with: Surge XT (OSC In port 9000), VCV Rack, Pure Data, TouchOSC, Reaper OSC.",
+                        "1. Put iPhone and PC/Mac on the same Wi-Fi (allow Surge XT through Windows Firewall UDP port 9000).",
+                        "2. Choose 'Surge XT' format below to send exact /mnote, /cc, /pbend, /chan_at, /poly_at packets from your Face Mapper rules.",
+                        "3. Tap Connect, then Send Test Ping (C4) to hear Surge XT play immediately."
                     ]
                 )
+
+                Picker("OSC Format", selection: $output.oscFormat) {
+                    ForEach(OSCFormatMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
 
                 Toggle("Enable Wi-Fi OSC (UDP)", isOn: $output.oscEnabled)
                     .font(.system(size: 12, weight: .bold))

@@ -251,6 +251,20 @@ enum SoundscapeMappingBuilder {
             return [0, 2, 1, 3, 2, 0, 3, 1][step % 8] % count
         case .sparkle:
             return [0, 3, 1, 4, 2, 5, 3, 6][step % 8] % count
+        case .acid303:
+            return [0, 0, 5, 0, 2, 0, 7, 3, 0, 4, 5, 0, 2, 6, 4, 7][step % 16] % count
+        case .tranceGate:
+            return [0, 0, 2, 4, 0, 5, 2, 4, 1, 1, 3, 5, 2, 6, 4, 7][step % 16] % count
+        case .technoRumble:
+            return [0, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 2, 0, 5, 3, 1][step % 16] % count
+        case .polyrhythm:
+            return ([0, 2, 4, 1, 5][step % 5] + [0, 3, 1, 5, 2, 6, 4][step % 7]) % count
+        case .evolvingLead:
+            return [0, 2, 4, 5, 3, 4, 6, 7, 2, 5, 4, 8, 6, 3, 5, 7][step % 16] % count
+        case .acidBounce:
+            return [0, 5, 2, 7, 0, 4, 6, 2, 1, 6, 3, 8, 0, 5, 7, 3][step % 16] % count
+        case .spaceCascade:
+            return [0, 2, 4, 6, 7, 5, 3, 8, 4, 6, 9, 7, 5, 8, 6, 10][step % 16] % count
         }
     }
 
