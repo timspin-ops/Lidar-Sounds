@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Unified Interactive Face Outline Mapper for Synth Effects, MIDI (Notes & CCs),
 /// Inline Expression Calibration, and Live Diagnostics.
+@MainActor
 struct FaceMapperSheet: View {
     enum Tab: String, CaseIterable, Identifiable, Hashable {
         case synth = "SYNTH"
@@ -70,8 +71,8 @@ struct FaceMapperSheet: View {
     @State private var showHandDepthRules = false
 
     init(engine: SpatialSoundscapeEngine, output: ExternalOutputBridge, initialTab: Tab = .synth) {
-        self.engine = engine
-        self.output = output
+        _engine = ObservedObject(wrappedValue: engine)
+        _output = ObservedObject(wrappedValue: output)
         _selectedTab = State(initialValue: initialTab)
     }
 
@@ -176,7 +177,7 @@ struct FaceMapperSheet: View {
             GeometryReader { geo in
                 let size = geo.size
                 ZStack {
-                    faceOutlineCanvas(size: size)
+                    faceOutlineCanvas
 
                     ForEach(FaceRegion.allCases) { region in
                         let pt = region.anchorNormalized
@@ -225,7 +226,7 @@ struct FaceMapperSheet: View {
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private func faceOutlineCanvas(size: CGSize) -> some View {
+    private var faceOutlineCanvas: some View {
         let expr = engine.expressionState
         return Canvas { context, canvasSize in
             let w = canvasSize.width
@@ -335,7 +336,7 @@ struct FaceMapperSheet: View {
                         Capsule().fill(Color.white.opacity(0.12))
                         Capsule()
                             .fill(selectedRegion.defaultColor)
-                            .frame(width: g.size.width * CGFloat(max(0.02, min(1, liveNorm))))
+                            .frame(width: g.size.width * CGFloat(max(Float(0.02), min(Float(1.0), liveNorm))))
                     }
                 }
                 .frame(height: 8)
