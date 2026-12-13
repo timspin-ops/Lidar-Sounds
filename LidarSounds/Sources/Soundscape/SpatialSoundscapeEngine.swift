@@ -142,7 +142,7 @@ enum SoundscapeMappingBuilder {
         case .volume:
             mod.gain = max(0.08, min(0.95, 0.10 + v * 0.85))
         case .resonance:
-            mod.resonance = max(0.15, min(0.84, 0.16 + v * 0.68))
+            mod.resonance = max(0.06, min(0.84, 0.08 + v * 0.72))
         case .echo:
             mod.echoAmt = max(0.08, min(0.88, 0.08 + v * 0.80))
         case .reverb:
@@ -179,7 +179,7 @@ enum SoundscapeMappingBuilder {
         case .volume:
             voice.gain = max(0, min(1, voice.gain * (v * 2.0)))
         case .resonance:
-            voice.resonance = max(0.15, min(0.84, 0.16 + v * 0.68))
+            voice.resonance = max(0.06, min(0.84, 0.08 + v * 0.72))
         case .echo:
             effects.echo.amount = max(0.08, min(0.88, 0.08 + v * 0.80))
         case .reverb:

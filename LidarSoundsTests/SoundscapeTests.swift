@@ -1405,7 +1405,7 @@ final class SoundscapeTests: XCTestCase {
     }
 
     func testUpgradedSupersawAndSpaceyEchoReverbStayFinite() {
-        let dsp = SoundscapeDSPEngine(sampleRate: 44100.0)
+        let dsp = MultiVoiceSoundscapeDSP(sampleRate: 44100.0)
         var packet = DSPControlPacket()
         packet.effects = .musicalDefault
         packet.voice0 = VoiceControlTarget(active: true, engine: .analogSynth, frequencyHz: 220, gain: 0.75, cutoffHz: 900, resonance: 0.45, timbre: 0.65, impulseID: 1, impulseStrength: 0.9)

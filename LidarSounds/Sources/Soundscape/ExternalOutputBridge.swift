@@ -261,6 +261,12 @@ struct MIDIMappingRule: Identifiable, Codable, Equatable, Sendable {
     var minValue: Float = 0.0 // 0.0...1.0
     var maxValue: Float = 1.0 // 0.0...1.0
 
+    private enum CodingKeys: String, CodingKey {
+        case id, enabled, source, outputType, channel, midiNumber, noteHigh
+        case noteContinuous, noteVelocity, noteScale, triggerThreshold
+        case scale, inverted, curve, smoothing, deadZone, minValue, maxValue
+    }
+
     init(
         id: UUID = UUID(),
         enabled: Bool = true,
