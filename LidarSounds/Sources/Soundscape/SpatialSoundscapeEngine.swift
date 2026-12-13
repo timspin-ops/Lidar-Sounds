@@ -1025,6 +1025,8 @@ enum SoundscapeMappingBuilder {
             let brow = activeExpr.browRaiseAmount
             let smile = activeExpr.smileAmount
             let frown = activeExpr.frownAmount
+            let yaw = activeExpr.headYaw
+            let pitch = activeExpr.headPitch
             let presence: Float = activeExpr.detected ? 1.0 : 0.35
 
             // Body Pose Angles -> expressive musical lift, stereo spread & resonance
@@ -1035,12 +1037,12 @@ enum SoundscapeMappingBuilder {
             let elbowSharpness = angles.valid ? max(0, min(1, (165.0 - minElbowDeg) / 110.0)) : 0
             let stanceAsymPan: Float = angles.valid
                 ? max(-0.85, min(0.85, (angles.rightArmToBodyDeg - angles.leftArmToBodyDeg) / 95.0))
-                : activeExpr.headTilt * 0.45
+                : max(-0.85, min(0.85, activeExpr.headTilt * 0.45 + yaw * 0.50))
 
-            // Voice 0: Warm evolving chord foundation pad (widens with Wide Horizon / Wing stances)
+            // Voice 0: Warm low-cutoff evolving chord foundation pad
             let voice0Config = config.synthVoices[0]
             let padFreq = configuredVoiceFrequency(
-                HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 0, octave: 3),
+                HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 0, octave: 2),
                 voice: voice0Config,
                 chordIntervals: chord.chordIntervals,
                 harmonyEnabled: config.harmonyEnabled
@@ -1049,11 +1051,11 @@ enum SoundscapeMappingBuilder {
             v0.active = voice0Config.enabled && expressionGateIsOpen(for: voice0Config, state: activeExpr)
             v0.engine = voice0Config.engine
             v0.frequencyHz = padFreq
-            v0.gain = min(0.60, (0.20 + mouth * 0.32 + smile * 0.14 + armLiftNorm * 0.16) * presence * voice0Config.volume)
-            v0.cutoffHz = 450.0 + mouth * 4800.0 + activeExpr.armSpread * 1800.0 + armLiftNorm * 1400.0
-            v0.resonance = 0.25 + elbowSharpness * 0.32
-            v0.timbre = max(0.20, min(0.95, 0.32 + mouth * 0.45 + smile * 0.22 + armLiftNorm * 0.18))
-            v0.pan = stanceAsymPan * 0.4
+            v0.gain = min(0.55, (0.12 + mouth * 0.36 + smile * 0.16 + brow * 0.14 + armLiftNorm * 0.16) * presence * voice0Config.volume)
+            v0.cutoffHz = 190.0 + powf(mouth, 1.2) * 4400.0 + brow * 1400.0 + max(0, pitch) * 900.0 + activeExpr.armSpread * 1600.0 + armLiftNorm * 1200.0
+            v0.resonance = 0.08 + elbowSharpness * 0.28 + abs(yaw) * 0.10
+            v0.timbre = max(0.15, min(0.95, 0.24 + mouth * 0.48 + smile * 0.22 + abs(pitch) * 0.14 + armLiftNorm * 0.16))
+            v0.pan = stanceAsymPan * 0.55
             v0.pitchGlideRate = 0.0003
             v0.releaseRate = 0.00006
             packet[0] = v0
@@ -1083,8 +1085,9 @@ enum SoundscapeMappingBuilder {
                 case .asymmetric: choirDeg = angles.leftArmToBodyDeg > angles.rightArmToBodyDeg ? 1 : 3
                 case .calm: choirDeg = smile > frown ? 1 : (frown > 0.2 ? 3 : 2)
                 }
-                let choirOct = (angles.valid && avgArmDeg > 110) ? 5 : 4
+                let choirOct = (angles.valid && avgArmDeg > 110) ? 4 : 3
                 choirFreq = HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: choirDeg, octave: choirOct)
+                    * powf(2.0, pitch * 0.25)
             }
 
             var v1 = VoiceControlTarget()
@@ -1094,10 +1097,10 @@ enum SoundscapeMappingBuilder {
             let rearBoost: Float = activeExpr.source == .rearPerson ? (0.38 + reach * 0.28 + activeExpr.bodyEnergy * 0.22) : 0
             let horizFilter = activeExpr.source == .rearPerson ? (360.0 + horizNorm * 5800.0 + reach * 1200.0) : 0
             var mod = GestureModState(
-                cutoffHz: max(horizFilter, 320.0 + powf(mouth, 1.3) * 7600.0 + armLiftNorm * 1600.0),
-                gain: min(0.85, max(rearBoost, (0.14 + mouth * 0.62 + armLiftNorm * 0.22) * presence)),
-                resonance: 0.26 + elbowSharpness * 0.35 + (activeExpr.source == .rearPerson ? (1.0 - abs(horiz)) * 0.22 : 0),
-                vibrato: min(0.95, activeExpr.bodyEnergy * 0.45 + smile * 0.25 + elbowSharpness * 0.25),
+                cutoffHz: max(horizFilter, 190.0 + powf(mouth, 1.25) * 6400.0 + brow * 1500.0 + max(0, pitch) * 1100.0 + armLiftNorm * 1400.0),
+                gain: min(0.85, max(rearBoost, (0.08 + mouth * 0.64 + brow * 0.18 + smile * 0.14 + armLiftNorm * 0.22) * presence)),
+                resonance: 0.08 + elbowSharpness * 0.30 + (activeExpr.source == .rearPerson ? (1.0 - abs(horiz)) * 0.18 : 0),
+                vibrato: min(0.95, activeExpr.bodyEnergy * 0.45 + smile * 0.25 + elbowSharpness * 0.25 + abs(yaw) * 0.15),
                 echoAmt: packet.effects.echo.amount,
                 reverbAmt: packet.effects.reverb.amount
             )
@@ -1644,7 +1647,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     @Published var lastSwishDirection: Float = 0
     @Published var tinyMovementBoost: Float = 2.0 { didSet { syncTinyBoost() } }
     @Published var motionSmoothing: Float = 0.84 { didSet { syncConfigSnapshot() } }
-    @Published var trackingSmoothing: Float = 0.82 {
+    @Published var trackingSmoothing: Float = 0.62 {
         didSet {
             bridge.expressionTracker.setSmoothingRetention(trackingSmoothing)
             syncConfigSnapshot()
@@ -2564,7 +2567,6 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
                 }
 
                 if !self.isMuted && (self.externalOutput.midiEnabled || self.externalOutput.oscEnabled) {
-                    let frameEnergy = min(1.0, (audioTel.meterLeft + audioTel.meterRight) * 0.65 + m.motionMagnitude * 0.35)
                     let hand = self.handSnapshot.primaryHand
                     let handDistance = max(0.06, hand.distanceMeters)
                     let handDistanceNorm = SoundscapeMappingBuilder.normalizedHandDistance(
@@ -2573,29 +2575,17 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
                         far: self.thereminFarMeters,
                         closerRaisesPitch: self.closerRaisesPitch
                     )
+                    let isRearLiDARActive = self.sensorSource == .rearLiDAR && self.isLiDARSupported
                     let lidarDistanceNorm = max(0, min(1, 1.0 - (m.proximityMeters - 0.25) / 3.55))
-                    let lidarValue = self.lidarTracksDistance
-                        && self.sensorSource == .rearLiDAR
-                        && self.isLiDARSupported
+                    let lidarValue = self.lidarTracksDistance && isRearLiDARActive
                         ? lidarDistanceNorm
                         : m.motionMagnitude
-                    self.externalOutput.pushFrame(
-                        frequencyHz: freq,
-                        energy: frameEnergy,
-                        pan: m.motionDirection.x,
-                        cutoffNorm: m.motionSmoothness,
-                        timbre: m.harmonicComplexity,
-                        mode: self.mode,
+                    self.externalOutput.processTrackingFrame(
                         expr: self.expressionState,
-                        hand: hand,
-                        hands: self.handSnapshot.hands,
+                        hands: self.handSnapshot,
                         handDistanceNormalized: handDistanceNorm,
                         lidarMotion: lidarValue,
-                        handCount: self.handSnapshot.handCount,
-                        twoHandSpread: self.handSnapshot.twoHandSpread,
-                        arpeggiatorFrequencyHz: arpFrequency,
-                        arpeggiatorStepID: arpStep,
-                        continuousPitch: self.mode == .theremin && arpFrequency == nil
+                        isRearLiDARActive: isRearLiDARActive
                     )
                 }
             }
@@ -2774,7 +2764,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
                 gridWidth: bridge.motionAnalyzer.gridWidth,
                 gridHeight: bridge.motionAnalyzer.gridHeight,
                 timestamp: frame.timestamp,
-                maxHandCount: cfg.mode == .dualHandTheremin ? 4 : 2,
+                maxHandCount: cfg.mode == .dualHandTheremin ? 4 : max(2, cfg.handChannelCount),
                 isFrontCamera: isFrontFace,
                 maxRangeMeters: cfg.thereminFarMeters + 0.12,
                 holdWhenLost: cfg.holdHandWhenLost,

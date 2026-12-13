@@ -233,6 +233,7 @@ struct AuralisConnectionWizard: View {
 
                     Button {
                         output.midiEnabled = true
+                        output.bleAdvertisingActive = true
                         btPickerRole = .peripheral
                     } label: {
                         Text("Advertise iPhone")
@@ -251,10 +252,10 @@ struct AuralisConnectionWizard: View {
                 infoBox(
                     title: "Wi-Fi OSC (PC / Mac / iPad Modular)",
                     items: [
-                        "Works with: VCV Rack 2 (Free), Pure Data, TouchOSC, Max/MSP, Ableton OSC.",
+                        "Works with: VCV Rack 2 (Free), Pure Data, TouchOSC, Max/MSP, Reaper OSC.",
                         "1. Put iPhone and computer/iPad on the exact same Wi-Fi network.",
                         "2. Enter your computer/iPad IP address and UDP port (default 9000) below.",
-                        "3. Streams /auralis/note, /auralis/hand, /auralis/motion & /auralis/expr."
+                        "3. Streams change-filtered controls: /auralis/smile, /auralis/mouthOpen, /auralis/eyebrowRaise, /auralis/headYaw, /auralis/headPitch, /auralis/headRoll, /auralis/blinkLeft, /auralis/blinkRight."
                     ]
                 )
 
@@ -355,10 +356,10 @@ struct AuralisConnectionWizard: View {
     private var step2MappingView: some View {
         VStack(alignment: .leading, spacing: 10) {
             infoBox(
-                title: "Mappings stay in one place",
+                title: "Full User Control · Zero Forced Presets",
                 items: [
-                    "Connecting does not assign controls. Close setup and open Live Mappings on the instrument screen.",
-                    "Tap any MIDI target beside its green live-value bar to choose Off, Note, Pitch Bend, or a specific CC."
+                    "Layer 1 tracks face, head, and hands cleanly. Layer 2 lets you create unlimited MIDI mapping rules with zero assumptions.",
+                    "Open Live Mappings -> Mappings to add rules in 4 steps (Gesture -> MIDI Type -> CC 0-127 / Channel / Curve / Dead Zone -> Save), and use Diagnostics to verify live values."
                 ]
             )
         }

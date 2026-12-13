@@ -161,9 +161,13 @@ final class ExpressionTracker: @unchecked Sendable {
         let browDownR = shapes[.browDownRight]?.floatValue ?? 0
         let jawOpen = shapes[.jawOpen]?.floatValue ?? 0
         let browUp = shapes[.browInnerUp]?.floatValue ?? 0
-        let eyeOpenLeft = 1.0 - (shapes[.eyeBlinkLeft]?.floatValue ?? 0)
-        let eyeOpenRight = 1.0 - (shapes[.eyeBlinkRight]?.floatValue ?? 0)
+        let blinkL = max(0, min(1, shapes[.eyeBlinkLeft]?.floatValue ?? 0))
+        let blinkR = max(0, min(1, shapes[.eyeBlinkRight]?.floatValue ?? 0))
+        let eyeOpenLeft = 1.0 - blinkL
+        let eyeOpenRight = 1.0 - blinkR
         let eyeOpen = 0.5 * (eyeOpenLeft + eyeOpenRight)
+        let rawNoseWrinkle = max(0, min(1, 0.5 * ((shapes[.noseSneerLeft]?.floatValue ?? 0) + (shapes[.noseSneerRight]?.floatValue ?? 0))))
+        let rawCheekRaise = max(0, min(1, 0.5 * ((shapes[.cheekSquintLeft]?.floatValue ?? 0) + (shapes[.cheekSquintRight]?.floatValue ?? 0))))
 
         let rawSmileBase = 0.5 * (smileL + smileR)
         let rawFrown = min(1.0, max(0.5 * (frownL + frownR) * 1.45, 0.5 * (browDownL + browDownR) * 0.95))
@@ -186,6 +190,9 @@ final class ExpressionTracker: @unchecked Sendable {
         )
         let dist = max(0.18, min(2.0, simd_length(facePos - camPos)))
         let rawTilt = max(-1.0, min(1.0, faceAnchor.transform.columns.0.y * 2.2))
+        let rel = simd_inverse(cameraTransform) * faceAnchor.transform
+        let rawYaw = max(-1.0, min(1.0, atan2f(rel.columns.2.x, rel.columns.2.z) / 0.65))
+        let rawPitch = max(-1.0, min(1.0, asinf(max(-1.0, min(1.0, -rel.columns.2.y))) / 0.55))
 
         lock.lock()
         defer { lock.unlock() }
@@ -240,6 +247,13 @@ final class ExpressionTracker: @unchecked Sendable {
         let eyes = state.detected ? (state.eyeOpenness * (1 - a) + 0.5 * (eyeL + eyeR) * a) : 0.5 * (eyeL + eyeR)
         let t = state.detected ? (state.headTilt * (1 - a) + rollTilt * a) : rollTilt
         let d = state.detected ? (state.distanceMeters * (1 - a) + dist * a) : dist
+        let jaw = state.detected ? (state.jawOpen * (1 - a) + jawOpen * a) : jawOpen
+        let blL = state.detected ? (state.blinkLeft * (1 - a) + blinkL * a) : blinkL
+        let blR = state.detected ? (state.blinkRight * (1 - a) + blinkR * a) : blinkR
+        let noseW = state.detected ? (state.noseWrinkle * (1 - a) + rawNoseWrinkle * a) : rawNoseWrinkle
+        let cheekR = state.detected ? (state.cheekRaise * (1 - a) + rawCheekRaise * a) : rawCheekRaise
+        let yaw = state.detected ? (state.headYaw * (1 - a) + rawYaw * a) : rawYaw
+        let pitch = state.detected ? (state.headPitch * (1 - a) + rawPitch * a) : rawPitch
 
         state = ExpressionState(
             detected: faceAnchor.isTracked,
@@ -258,6 +272,13 @@ final class ExpressionTracker: @unchecked Sendable {
             rightBrowTracked: faceAnchor.isTracked,
             eyesTracked: faceAnchor.isTracked,
             headTilt: t,
+            jawOpen: max(0, min(1, jaw)),
+            blinkLeft: max(0, min(1, blL)),
+            blinkRight: max(0, min(1, blR)),
+            noseWrinkle: max(0, min(1, noseW)),
+            cheekRaise: max(0, min(1, cheekR)),
+            headYaw: yaw,
+            headPitch: pitch,
             distanceMeters: d,
             armSpread: 0,
             armHeight: 0.5,

@@ -134,6 +134,13 @@ struct ExpressionState: Equatable, Sendable {
     var rightBrowTracked: Bool = false
     var eyesTracked: Bool = false
     var headTilt: Float = 0
+    var jawOpen: Float = 0
+    var blinkLeft: Float = 0
+    var blinkRight: Float = 0
+    var noseWrinkle: Float = 0
+    var cheekRaise: Float = 0
+    var headYaw: Float = 0
+    var headPitch: Float = 0
     var distanceMeters: Float = 0.55
     var armSpread: Float = 0
     var armHeight: Float = 0.5
@@ -284,8 +291,8 @@ struct SynthVoiceConfig: Identifiable, Equatable, Sendable {
     var expressionGateThreshold: Float = 0.5
 
     static let defaultVoices: [SynthVoiceConfig] = [
-        SynthVoiceConfig(id: 0, name: "LEAD", engine: .analogSynth, enabled: true, volume: 0.42, octaveOffset: 0, chordDegree: 0, arpeggiatorEnabled: false, arpeggiatorPattern: .up, arpeggiatorBPM: 108),
-        SynthVoiceConfig(id: 1, name: "THIRD", engine: .ambientPad, enabled: true, volume: 0.30, octaveOffset: 0, chordDegree: 1, arpeggiatorEnabled: false, arpeggiatorPattern: .upDown, arpeggiatorBPM: 108),
+        SynthVoiceConfig(id: 0, name: "LEAD", engine: .analogSynth, enabled: true, volume: 0.36, octaveOffset: -1, chordDegree: 0, arpeggiatorEnabled: false, arpeggiatorPattern: .up, arpeggiatorBPM: 108),
+        SynthVoiceConfig(id: 1, name: "THIRD", engine: .ambientPad, enabled: true, volume: 0.24, octaveOffset: -1, chordDegree: 1, arpeggiatorEnabled: false, arpeggiatorPattern: .upDown, arpeggiatorBPM: 108),
         SynthVoiceConfig(id: 2, name: "FIFTH", engine: .physicalModeling, enabled: false, volume: 0.16, octaveOffset: 0, chordDegree: 2, arpeggiatorEnabled: false, arpeggiatorPattern: .shimmer, arpeggiatorBPM: 108),
         SynthVoiceConfig(id: 3, name: "SHIMMER", engine: .bell, enabled: false, volume: 0.10, octaveOffset: 1, chordDegree: 4, arpeggiatorEnabled: false, arpeggiatorPattern: .sparkle, arpeggiatorBPM: 108)
     ]

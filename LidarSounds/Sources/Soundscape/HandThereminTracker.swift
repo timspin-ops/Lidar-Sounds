@@ -93,6 +93,10 @@ final class HandThereminTracker {
             try? handler.perform([request])
             let observations = request.results ?? []
 
+            let effectiveMax = resolvedDepthBuffer == nil
+                ? Float.greatestFiniteMagnitude
+                : (requestedCount >= 2 ? maxRangeMeters + 0.35 : maxRangeMeters)
+
             var rawHands: [TrackedHandState] = []
             for obs in observations {
                 if let hand = self.extractHandState(
@@ -100,7 +104,7 @@ final class HandThereminTracker {
                     depthBuffer: resolvedDepthBuffer,
                     isFrontCamera: isFrontCamera
                 ) {
-                    if hand.distanceMeters <= maxRangeMeters {
+                    if hand.distanceMeters <= effectiveMax {
                         rawHands.append(hand)
                     }
                 }
@@ -140,7 +144,9 @@ final class HandThereminTracker {
                     usedFallback = true
                 }
             }
-            rawHands.removeAll { $0.distanceMeters > maxRangeMeters }
+            if resolvedDepthBuffer != nil {
+                rawHands.removeAll { $0.distanceMeters > effectiveMax }
+            }
 
             self.stateLock.lock()
             defer { self.stateLock.unlock() }
@@ -389,7 +395,7 @@ final class HandThereminTracker {
             let tip = points[.middleTip]
             if let w = wrist, let t = tip, w.confidence > 0.15, t.confidence > 0.15 {
                 let span = hypotf(Float(t.location.x - w.location.x), Float(t.location.y - w.location.y))
-                depth = max(0.08, min(1.8, 0.14 / max(0.05, span)))
+                depth = max(0.10, min(0.88, 0.095 / max(0.045, span)))
             } else {
                 depth = 0.28
             }
@@ -405,8 +411,8 @@ final class HandThereminTracker {
             pinchOpenness = max(0, min(1, (pinchDist - 0.02) / 0.14))
         }
 
-        // Mirror X for front TrueDepth camera so user's Left hand stays on Left side of screen
-        let screenCenter = isFrontCamera ? SIMD2<Float>(1.0 - center.x, center.y) : center
+        // Orientation .leftMirrored already mirrors X for selfie display
+        let screenCenter = center
 
         // Bounding diagonal across recognized hand joints -> normalized handSize (0...1)
         var minX: Float = 1, maxX: Float = 0, minY: Float = 1, maxY: Float = 0

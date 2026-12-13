@@ -1301,4 +1301,60 @@ final class SoundscapeTests: XCTestCase {
             "Stopped TrueDepth updates should not leave a frozen expression active"
         )
     }
+
+    func testMIDIMappingRuleShapingAndBipolarDeadzone() {
+        var rule = MIDIMappingRule(
+            source: .smile,
+            outputType: .cc,
+            channel: 1,
+            midiNumber: 74,
+            scale: 1.0,
+            inverted: false,
+            curve: .exponential,
+            deadZone: 0.10,
+            minValue: 0.2,
+            maxValue: 0.8
+        )
+        XCTAssertEqual(rule.shape(rawValue: 0.05, isBipolar: false), 0.2, accuracy: 0.001)
+        XCTAssertEqual(rule.shape(rawValue: 1.0, isBipolar: false), 0.8, accuracy: 0.001)
+        rule.inverted = true
+        XCTAssertEqual(rule.shape(rawValue: 1.0, isBipolar: false), 0.2, accuracy: 0.001)
+
+        let yawRule = MIDIMappingRule(
+            source: .headYaw,
+            outputType: .pitchBend,
+            curve: .linear,
+            deadZone: 0.1,
+            minValue: 0.0,
+            maxValue: 1.0
+        )
+        XCTAssertEqual(yawRule.shape(rawValue: 0.05, isBipolar: true), 0.5, accuracy: 0.001)
+        XCTAssertEqual(yawRule.shape(rawValue: 1.0, isBipolar: true), 1.0, accuracy: 0.001)
+        XCTAssertEqual(yawRule.shape(rawValue: -1.0, isBipolar: true), 0.0, accuracy: 0.001)
+    }
+
+    func testOSCChangeDetectionSuppressesRepeatedUnchangedValues() {
+        XCTAssertTrue(ExternalOutputBridge.shouldEmitOSC(newValue: 0.50, lastValue: nil, deadband: 0.015))
+        XCTAssertFalse(ExternalOutputBridge.shouldEmitOSC(newValue: 0.505, lastValue: 0.50, deadband: 0.015))
+        XCTAssertTrue(ExternalOutputBridge.shouldEmitOSC(newValue: 0.52, lastValue: 0.50, deadband: 0.015))
+    }
+
+    func testNeutralExpressionStartsWithLowCutoffAndLowResonance() {
+        var cfg = SoundscapeMappingBuilder.ConfigSnapshot()
+        cfg.mode = .expression
+        cfg.autoEvolveHarmony = false
+        let neutral = ExpressionState(detected: true, faceTracked: true, source: .frontTrueDepth)
+        let out = SoundscapeMappingBuilder.buildControlPacket(
+            config: cfg,
+            motion: MotionAnalysisSnapshot(),
+            hands: HandTrackingSnapshot(),
+            orchestraVoices: [],
+            expression: neutral,
+            impulseID: 1
+        )
+        XCTAssertLessThan(out.packet.voice0.cutoffHz, 400.0)
+        XCTAssertLessThan(out.packet.voice1.cutoffHz, 400.0)
+        XCTAssertLessThan(out.packet.voice0.resonance, 0.15)
+        XCTAssertLessThan(out.packet.voice1.resonance, 0.15)
+    }
 }
