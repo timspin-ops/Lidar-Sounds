@@ -1357,4 +1357,70 @@ final class SoundscapeTests: XCTestCase {
         XCTAssertLessThan(out.packet.voice0.resonance, 0.15)
         XCTAssertLessThan(out.packet.voice1.resonance, 0.15)
     }
+
+    func testAcidAndEvolvingArpeggiatorMultiOctaveAndSlides() {
+        var cfg = ArpeggiatorConfig()
+        cfg.enabled = true
+        cfg.bpm = 136
+        cfg.pattern = .acid303
+        cfg.octaveSpan = 3
+        cfg.noteCount = 5
+        cfg.acidSlideEnabled = true
+        cfg.filterCutoffHz = 550
+        cfg.filterResonance = 0.50
+
+        let chord = ChordVoicing(name: "Cm9", rootSemitone: 0, chordIntervals: [0, 3, 7, 10, 14], scale: .minor, mood: .deepMinor)
+        var minFreq: Float = 99999
+        var maxFreq: Float = 0
+        var sawSlide = false
+        var sawAccent = false
+
+        let stepDur = 60.0 / (136.0 * 4.0)
+        for s in 0..<16 {
+            let eval = ArpeggiatorEngine.evaluateStep(at: Double(s) * stepDur + 0.01, config: cfg, chord: chord)
+            minFreq = min(minFreq, eval.frequencyHz)
+            maxFreq = max(maxFreq, eval.frequencyHz)
+            if eval.isSlide { sawSlide = true }
+            if eval.isAccent {
+                sawAccent = true
+                XCTAssertGreaterThan(eval.resonance, cfg.filterResonance)
+            }
+        }
+        XCTAssertGreaterThan(maxFreq / max(1, minFreq), 1.9, "Acid arp should span multiple octaves")
+        XCTAssertTrue(sawSlide)
+        XCTAssertTrue(sawAccent)
+
+        cfg.pattern = .evolvingLead
+        cfg.evolveAmount = 0.9
+        let bar0 = ArpeggiatorEngine.evaluateStep(at: 0.01, config: cfg, chord: chord)
+        let bar1 = ArpeggiatorEngine.evaluateStep(at: 16.0 * stepDur + 0.01, config: cfg, chord: chord)
+        XCTAssertNotEqual(bar0.frequencyHz, bar1.frequencyHz, "Evolving EDM arp should mutate across bars")
+    }
+
+    func testQuantizedMIDINoteLocksToScaleWithHysteresis() {
+        XCTAssertEqual(ExternalOutputBridge.midiNoteName(60), "C4")
+        let note = ExternalOutputBridge.quantizedMIDINote(value: 0.5, low: 48, high: 72, scale: .pentatonic, previous: nil)
+        let pentatonicPitchClasses: Set<Int> = [0, 2, 4, 7, 9]
+        XCTAssertTrue(pentatonicPitchClasses.contains(Int(note) % 12))
+    }
+
+    func testUpgradedSupersawAndSpaceyEchoReverbStayFinite() {
+        let dsp = SoundscapeDSPEngine(sampleRate: 44100.0)
+        var packet = DSPControlPacket()
+        packet.effects = .musicalDefault
+        packet.voice0 = VoiceControlTarget(active: true, engine: .analogSynth, frequencyHz: 220, gain: 0.75, cutoffHz: 900, resonance: 0.45, timbre: 0.65, impulseID: 1, impulseStrength: 0.9)
+        dsp.updateControl(packet)
+
+        var left = [Float](repeating: 0, count: 1024)
+        var right = [Float](repeating: 0, count: 1024)
+        for _ in 0..<8 {
+            left.withUnsafeMutableBufferPointer { lb in
+                right.withUnsafeMutableBufferPointer { rb in
+                    dsp.render(frameCount: 1024, left: lb.baseAddress!, right: rb.baseAddress!)
+                }
+            }
+        }
+        XCTAssertTrue(left.allSatisfy(\.isFinite) && right.allSatisfy(\.isFinite))
+        XCTAssertGreaterThan(left.map(abs).max() ?? 0, 0.01)
+    }
 }

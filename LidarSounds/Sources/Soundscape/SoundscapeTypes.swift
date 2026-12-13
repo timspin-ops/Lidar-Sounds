@@ -230,6 +230,13 @@ enum ArpPattern: String, CaseIterable, Identifiable, Hashable, Sendable {
     case callAndResponse = "Call & Response"
     case shimmer = "Shimmer"
     case sparkle = "Sparkle"
+    case acid303 = "Acid 303"
+    case tranceGate = "Trance Gate"
+    case technoRumble = "Techno Pulse"
+    case polyrhythm = "Polyrhythm 5/7"
+    case evolvingLead = "Evolving EDM"
+    case acidBounce = "Acid Bounce"
+    case spaceCascade = "Space Cascade"
 
     var id: String { rawValue }
 }
@@ -263,15 +270,20 @@ enum SoundDestination: String, CaseIterable, Identifiable, Hashable, Sendable {
 struct ArpeggiatorConfig: Equatable, Sendable {
     var enabled: Bool = false
     var interplayEnabled: Bool = false
-    var pattern: ArpPattern = .shimmer
-    var noteCount: Int = 5
+    var pattern: ArpPattern = .evolvingLead
+    var noteCount: Int = 6
     var soundDestination: SoundDestination = .all
-    var bpm: Float = 112.0
+    var bpm: Float = 132.0
     var engine: SynthEngineType = .analogSynth
-    var volume: Float = 0.64
+    var volume: Float = 0.72
     var filterSweepRateHz: Float = 0.28
     var filterSweepDepth: Float = 0.85
-    var filterResonance: Float = 0.58
+    var filterResonance: Float = 0.48
+    var filterCutoffHz: Float = 620.0
+    var octaveSpan: Int = 2
+    var acidSlideEnabled: Bool = true
+    var evolveAmount: Float = 0.65
+    var swing: Float = 0.08
 }
 
 struct SynthVoiceConfig: Identifiable, Equatable, Sendable {
@@ -307,6 +319,18 @@ enum SynthVibe: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
+struct ArpStepEvaluation: Sendable {
+    let frequencyHz: Float
+    let cutoffHz: Float
+    let resonance: Float
+    let stepIndex: UInt32
+    let gateGain: Float
+    let glideRate: Float
+    let isAccent: Bool
+    let isSlide: Bool
+    let isRest: Bool
+}
+
 enum ArpeggiatorEngine {
     static func evaluate(
         at timestamp: TimeInterval,
@@ -315,59 +339,175 @@ enum ArpeggiatorEngine {
         motionMod: Float,
         elbowSharpness: Float
     ) -> (frequencyHz: Float, cutoffHz: Float, stepIndex: UInt32, gateGain: Float) {
-        let baseBpm = max(55.0, min(190.0, config.bpm * (1.0 + max(0, min(1, elbowSharpness)) * 0.22)))
-        let stepsPerSec = Double(baseBpm / 60.0) * 4.0 // 16th-note pulse
-        let exactStep = max(0.0, timestamp * stepsPerSec)
-        let stepInt = Int(floor(exactStep))
-        let stepFrac = Float(exactStep - floor(exactStep))
+        let step = evaluateStep(
+            at: timestamp,
+            config: config,
+            chord: chord,
+            voiceIndex: 0,
+            interplay: false,
+            motionMod: motionMod,
+            expressionMod: elbowSharpness
+        )
+        return (step.frequencyHz, step.cutoffHz, step.stepIndex, step.gateGain)
+    }
 
-        // Build 2-octave chord note ladder
-        var notes: [Float] = []
+    static func evaluateStep(
+        at timestamp: TimeInterval,
+        config: ArpeggiatorConfig,
+        chord: ChordVoicing,
+        voiceIndex: Int = 0,
+        interplay: Bool = false,
+        motionMod: Float = 0,
+        expressionMod: Float = 0
+    ) -> ArpStepEvaluation {
+        let bpm = max(65.0, min(195.0, config.bpm * (1.0 + max(0, min(1, expressionMod)) * 0.16)))
+        let stepsPerSec = Double(bpm / 60.0) * 4.0 // true 16th-note EDM clock
+        let phaseOffset = interplay ? Double(voiceIndex) * 0.5 : 0.0
+        let rawStepPos = max(0.0, timestamp * stepsPerSec + phaseOffset)
+        let stepInt = Int(floor(rawStepPos))
+        let frac = Float(rawStepPos - floor(rawStepPos))
+        let swingOffset: Float = (stepInt % 2 == 1) ? max(0, min(0.35, config.swing)) : 0.0
+        let stepFrac = max(0.0, min(1.0, (frac - swingOffset) / max(0.35, 1.0 - swingOffset)))
+
+        // Build multi-octave melodic ladder (root, 3rd, 5th, 7th, 9th, 11th across 1...3 octaves)
+        let octSpan = max(1, min(3, config.octaveSpan))
+        let baseOct = voiceIndex == 0 ? 2 : 3
         let count = max(1, chord.chordIntervals.count)
-        for oct in 4...5 {
-            for deg in 0..<min(4, count) {
-                notes.append(HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: deg, octave: oct))
+        var notes: [Float] = []
+        notes.reserveCapacity(18)
+        for octOffset in 0..<octSpan {
+            for deg in 0..<min(5, count) {
+                notes.append(HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: deg, octave: baseOct + octOffset))
             }
         }
-        notes = Array(notes.prefix(max(1, min(notes.count, config.noteCount))))
-        if notes.isEmpty { notes = [261.63] }
-
-        let noteIdx: Int
+        let usableCount = config.noteCount <= 1 ? 1 : max(2, min(notes.count, config.noteCount * octSpan))
+        notes = Array(notes.prefix(usableCount))
+        if notes.isEmpty { notes = [130.81, 196.0, 261.63, 329.63] }
         let len = notes.count
-        switch config.pattern {
+
+        let step16 = stepInt % 16
+        let step32 = stepInt % 32
+        let barIndex = stepInt / 16
+        let evolve = max(0, min(1, config.evolveAmount))
+
+        // Generative bar mutation offset when evolving
+        let barShift = evolve > 0.15 ? ([0, 1, 0, 2, 1, 3, 0, 2][barIndex % 8]) : 0
+
+        let patterns = ArpPattern.allCases
+        let basePatIdx = patterns.firstIndex(of: config.pattern) ?? 0
+        let activePattern = interplay ? patterns[(basePatIdx + voiceIndex) % patterns.count] : config.pattern
+
+        var noteIdx = 0
+        var isAccent = false
+        var isSlide = false
+        var isRest = false
+
+        switch activePattern {
         case .up:
             noteIdx = stepInt % len
+            isAccent = (step16 % 4 == 0)
         case .down:
             noteIdx = (len - 1) - (stepInt % len)
+            isAccent = (step16 % 4 == 0)
         case .upDown:
             let cycle = max(1, len * 2 - 2)
             let pos = stepInt % cycle
             noteIdx = pos < len ? pos : (cycle - pos)
+            isAccent = (step16 == 0 || step16 == 6 || step16 == 12)
         case .counterpoint:
-            noteIdx = [0, 2, 1, 3, 2, 4, 1, 3][stepInt % 8] % len
+            let pat = [0, 3, 1, 4, 2, 5, 1, 3, 0, 4, 2, 6, 3, 5, 1, 2]
+            noteIdx = (pat[step16] + barShift) % len
+            isAccent = (step16 % 3 == 0)
         case .callAndResponse:
-            noteIdx = [0, 1, 3, 2, 4, 3, 1, 2][stepInt % 8] % len
+            let pat = [0, 1, 3, 5, 4, 2, 0, 3, 2, 4, 6, 5, 3, 1, 4, 2]
+            noteIdx = pat[step16] % len
+            isRest = (step16 == 7 || step16 == 15)
+            isAccent = (step16 == 0 || step16 == 8)
         case .shimmer:
-            let pat = [0, 2, 1, 4, 2, 5, 3, 6]
-            noteIdx = pat[stepInt % pat.count] % len
+            let pat = [0, 2, 4, 5, 3, 6, 4, 7]
+            noteIdx = (pat[stepInt % pat.count] + barShift) % len
+            isAccent = (step16 % 4 == 2)
         case .sparkle:
-            let pat = [0, 4, 2, 7, 1, 5, 3, 6]
+            let pat = [0, 4, 2, 7, 1, 6, 3, 8]
             noteIdx = pat[stepInt % pat.count] % len
+            isAccent = (step16 % 2 == 0)
+        case .acid303:
+            let degrees = [0, 0, 5, 0, 2, 0, 7, 3, 0, 4, 5, 0, 2, 6, 4, 7]
+            let accents = [true, false, true, false, false, true, true, false, true, false, true, false, false, true, false, true]
+            let slides =  [false, false, true, false, false, false, true, true, false, false, true, false, false, true, true, false]
+            let rests =   [false, false, false, true, false, false, false, false, false, true, false, false, false, false, false, true]
+            noteIdx = (degrees[step16] + (evolve > 0.4 ? barShift : 0)) % len
+            isAccent = accents[step16]
+            isSlide = config.acidSlideEnabled && slides[step16]
+            isRest = rests[step16]
+        case .tranceGate:
+            let degrees = [0, 0, 2, 4, 0, 5, 2, 4, 1, 1, 3, 5, 2, 6, 4, 7]
+            let gate =    [true, false, true, true, false, true, true, false, true, true, false, true, true, false, true, true]
+            noteIdx = (degrees[step16] + barShift) % len
+            isRest = !gate[step16]
+            isAccent = (step16 == 0 || step16 == 3 || step16 == 6 || step16 == 10 || step16 == 14)
+        case .technoRumble:
+            let degrees = [0, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 2, 0, 5, 3, 1]
+            noteIdx = degrees[step16] % len
+            isAccent = (step16 == 0 || step16 == 4 || step16 == 8 || step16 == 12 || step16 == 14)
+            isSlide = config.acidSlideEnabled && (step16 == 6 || step16 == 14)
+            isRest = (step16 == 1 || step16 == 5 || step16 == 9 || step16 == 11)
+        case .polyrhythm:
+            // 5-note phrase cycling against 7-note phrase creates hypnotic evolving polyrhythms
+            let a = [0, 2, 4, 1, 5][stepInt % 5]
+            let b = [0, 3, 1, 5, 2, 6, 4][stepInt % 7]
+            noteIdx = (a + b + barShift) % len
+            isAccent = (stepInt % 5 == 0 || stepInt % 7 == 0)
+            isSlide = config.acidSlideEnabled && (stepInt % 7 == 3)
+        case .evolvingLead:
+            let phrase = [0, 2, 4, 5, 3, 4, 6, 7, 2, 5, 4, 8, 6, 3, 5, 7,
+                          1, 3, 5, 7, 4, 6, 8, 5, 2, 4, 7, 9, 5, 3, 6, 4]
+            noteIdx = (phrase[step32] + barShift) % len
+            isAccent = (step32 % 4 == 0 || step32 % 7 == 0)
+            isSlide = config.acidSlideEnabled && (step32 % 8 == 6)
+            isRest = (step32 == 15 || step32 == 31) && evolve < 0.85
+        case .acidBounce:
+            let degrees = [0, 5, 2, 7, 0, 4, 6, 2, 1, 6, 3, 8, 0, 5, 7, 3]
+            noteIdx = (degrees[step16] + barShift) % len
+            isAccent = (step16 % 3 == 0 || step16 == 14)
+            isSlide = config.acidSlideEnabled && (step16 % 4 == 2)
+        case .spaceCascade:
+            let degrees = [0, 2, 4, 6, 7, 5, 3, 8, 4, 6, 9, 7, 5, 8, 6, 10]
+            noteIdx = (degrees[step16] + barShift) % len
+            isAccent = (step16 == 0 || step16 == 7 || step16 == 12)
+            isSlide = config.acidSlideEnabled && (step16 == 4 || step16 == 10)
         }
 
-        // Smooth sweeping resonant low-pass filter LFO
-        let lfo = 0.5 + 0.5 * Float(sin(2.0 * Double.pi * Double(max(0.04, config.filterSweepRateHz)) * timestamp))
-        let sweepFactor = max(0, min(1, lfo * config.filterSweepDepth + max(0, min(1, motionMod)) * 0.35))
-        let cutoffHz = 260.0 + powf(sweepFactor, 1.55) * 6600.0
+        // Rhythmic LFO sweep + resonant Acid/EDM cutoff contour
+        let lfo = 0.5 + 0.5 * Float(sin(2.0 * Double.pi * Double(max(0.05, config.filterSweepRateHz)) * timestamp))
+        let sweepNorm = max(0, min(1, lfo * config.filterSweepDepth + max(0, min(1, motionMod)) * 0.35 + max(0, min(1, expressionMod)) * 0.25))
+        let baseCut = max(160.0, min(5500.0, config.filterCutoffHz))
+        let accentBoost: Float = isAccent ? 2400.0 : 0.0
+        let cutoffHz = min(9200.0, baseCut + powf(sweepNorm, 1.4) * 4600.0 + accentBoost)
+        let resonance = min(0.84, max(0.08, config.filterResonance + (isAccent ? 0.20 : 0.0)))
 
-        // Crisp 16th-note pluck decay
-        let gateGain = config.volume * max(0.22, expf(-stepFrac * 2.1))
+        let gateGain: Float
+        if isRest {
+            gateGain = 0.04
+        } else if isSlide {
+            gateGain = config.volume * 0.88
+        } else {
+            let punch: Float = isAccent ? 1.0 : 0.78
+            gateGain = config.volume * punch * max(0.18, expf(-stepFrac * 2.5))
+        }
 
-        return (
+        let glideRate: Float = isSlide ? 0.0012 : 0.012
+
+        return ArpStepEvaluation(
             frequencyHz: notes[noteIdx],
             cutoffHz: cutoffHz,
+            resonance: resonance,
             stepIndex: UInt32(truncatingIfNeeded: stepInt &+ 1),
-            gateGain: gateGain
+            gateGain: gateGain,
+            glideRate: glideRate,
+            isAccent: isAccent,
+            isSlide: isSlide,
+            isRest: isRest
         )
     }
 }
@@ -388,7 +528,7 @@ enum SonificationStyle: String, CaseIterable, Identifiable, Sendable {
 
 // MARK: - Musical Scales, Evolving Chords & Pitch Mapping
 
-enum MusicalScale: String, CaseIterable, Identifiable, Hashable, Sendable {
+enum MusicalScale: String, CaseIterable, Codable, Identifiable, Hashable, Sendable {
     case chromatic = "Chromatic"
     case pentatonic = "Pentatonic"
     case major = "Major"
@@ -673,15 +813,15 @@ struct AudioEffectSlot: Equatable, Sendable {
 
 /// Fixed-layout value type (zero heap allocations) so it can cross the audio lock safely.
 struct AudioEffectsRack: Equatable, Sendable {
-    var reverb = AudioEffectSlot(enabled: true, amount: 0.40, motionMod: 0.30)
-    var delay = AudioEffectSlot(enabled: false, amount: 0.24, motionMod: 0.25)
-    var echo = AudioEffectSlot(enabled: true, amount: 0.22, motionMod: 0.25)
-    var chorus = AudioEffectSlot(enabled: true, amount: 0.18, motionMod: 0.20)
+    var reverb = AudioEffectSlot(enabled: true, amount: 0.72, motionMod: 0.25)
+    var delay = AudioEffectSlot(enabled: false, amount: 0.28, motionMod: 0.25)
+    var echo = AudioEffectSlot(enabled: true, amount: 0.62, motionMod: 0.25)
+    var chorus = AudioEffectSlot(enabled: true, amount: 0.34, motionMod: 0.20)
     var flanger = AudioEffectSlot(enabled: false, amount: 0.25, motionMod: 0.50)
     var phaser = AudioEffectSlot(enabled: false, amount: 0.32, motionMod: 0.55)
     var distortion = AudioEffectSlot(enabled: false, amount: 0.22, motionMod: 0.60)
     var bitcrush = AudioEffectSlot(enabled: false, amount: 0.20, motionMod: 0.50)
-    var tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.30, motionMod: 0.35)
+    var tapeSaturation = AudioEffectSlot(enabled: true, amount: 0.22, motionMod: 0.15)
     var autoPan = AudioEffectSlot(enabled: false, amount: 0.28, motionMod: 0.65)
     var spatialAudio = AudioEffectSlot(enabled: true, amount: 0.85, motionMod: 0.50)
 
@@ -901,7 +1041,7 @@ struct GestureMappingConfig: Equatable, Sendable {
     var mouthOpenTarget: GestureEffectTarget = .filterCutoff
     var smileTarget: GestureEffectTarget = .echo
     var frownTarget: GestureEffectTarget = .reverb
-    var browRaiseTarget: GestureEffectTarget = .reverb
+    var browRaiseTarget: GestureEffectTarget = .resonance
     var headTiltTarget: GestureEffectTarget = .pitch
     var eyeOpennessTarget: GestureEffectTarget = .pitch
     var reachTarget: GestureEffectTarget = .pitch

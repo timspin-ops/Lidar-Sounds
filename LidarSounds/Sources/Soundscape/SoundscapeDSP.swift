@@ -146,15 +146,20 @@ private final class SynthVoiceDSP {
     private var grainRead2: Float = 1400
     private var grainRead3: Float = 2100
 
-    // Oscillator phases
+    // Oscillator phases (including 5/7-voice supersaw detune & pluck envelope)
     private var phase0: Float = 0
     private var phase1: Float = 0.13
     private var phase2: Float = 0.27
     private var phase3: Float = 0.41
+    private var phase4: Float = 0.57
+    private var phase5: Float = 0.71
+    private var phase6: Float = 0.89
     private var modPhase: Float = 0
     private var vibratoPhase: Float = 0
     private var lfoPhase: Float = 0
     private var bellStrikeEnv: Float = 0
+    private var pluckEnv: Float = 0
+    private var pluckAccent: Float = 0
 
     // 4-pole analog ladder filter states
     private var lad0: Float = 0
@@ -284,6 +289,8 @@ private final class SynthVoiceDSP {
     private func triggerStrike(strength: Float) {
         let amp = max(0.15, min(1.0, strength))
         bellStrikeEnv = max(bellStrikeEnv, amp)
+        pluckEnv = 1.0
+        pluckAccent = amp
 
         // Excite Karplus-Strong delay line with filtered noise burst
         let mask = stringSize - 1
@@ -330,45 +337,58 @@ private final class SynthVoiceDSP {
         let freq = max(24.0, min(4000.0, smoothFreq * powf(2.0, vibSemi / 12.0)))
         let dt = freq * invSampleRate
 
+        // Snappy EDM / Acid filter pluck envelope (~100-180ms decay)
+        pluckEnv *= max(0.0, 1.0 - (6.5 + (1.0 - smoothTimbre) * 5.0) * invSampleRate)
+        let envCutBoost = pluckEnv * (850.0 + smoothTimbre * 3400.0 + pluckAccent * 2200.0)
+        let envResBoost = pluckEnv * pluckAccent * 0.20
+
         phase0 += dt
         if phase0 >= 1.0 { phase0 -= 1.0 }
 
         var raw: Float = 0
+        var stereoWidthBias: Float = 0
 
         switch target.engine {
         case .analogSynth:
-            let drift = sinf(driftPhase * 2.0 * Float.pi) * 0.0009
-            phase1 += dt * (1.0055 - drift)
-            if phase1 >= 1.0 { phase1 -= 1.0 }
-            phase2 += dt * 0.5
-            if phase2 >= 1.0 { phase2 -= 1.0 }
+            // Fat 5-voice detuned EDM Supersaw / Pluck Lead + warm analog sub
+            let drift = sinf(driftPhase * 2.0 * Float.pi) * 0.0008
+            let d1 = dt * (0.9925 - drift)
+            let d2 = dt * (1.0075 + drift)
+            let d3 = dt * 0.9971
+            let d4 = dt * 1.0029
+            phase1 += d1; if phase1 >= 1.0 { phase1 -= 1.0 }
+            phase2 += d2; if phase2 >= 1.0 { phase2 -= 1.0 }
+            phase3 += d3; if phase3 >= 1.0 { phase3 -= 1.0 }
+            phase4 += d4; if phase4 >= 1.0 { phase4 -= 1.0 }
+            phase5 += dt * 0.5; if phase5 >= 1.0 { phase5 -= 1.0 }
 
-            let saw0 = (2.0 * phase0 - 1.0) - polyBLEP(t: phase0, dt: dt)
-            let saw1 = (2.0 * phase1 - 1.0) - polyBLEP(t: phase1, dt: dt * (1.0055 - drift))
+            let s0 = (2.0 * phase0 - 1.0) - polyBLEP(t: phase0, dt: dt)
+            let s1 = (2.0 * phase1 - 1.0) - polyBLEP(t: phase1, dt: d1)
+            let s2 = (2.0 * phase2 - 1.0) - polyBLEP(t: phase2, dt: d2)
+            let s3 = (2.0 * phase3 - 1.0) - polyBLEP(t: phase3, dt: d3)
+            let s4 = (2.0 * phase4 - 1.0) - polyBLEP(t: phase4, dt: d4)
 
-            let pw = 0.35 + 0.25 * sinf(lfoPhase * 2.0 * Float.pi)
-            let pShifted = (phase0 + pw) >= 1.0 ? (phase0 + pw - 1.0) : (phase0 + pw)
-            var pwm: Float = phase0 < pw ? 1.0 : -1.0
-            pwm += polyBLEP(t: phase0, dt: dt)
-            pwm -= polyBLEP(t: pShifted, dt: dt)
-
-            let subSin = sinf(phase2 * 2.0 * Float.pi)
-            let subTri = 1.0 - 4.0 * fabsf(phase2 - 0.5)
+            let subSin = sinf(phase5 * 2.0 * Float.pi)
+            let subTri = 1.0 - 4.0 * fabsf(phase5 - 0.5)
             let sub = subSin * 0.65 + subTri * 0.35
 
-            let mix = 0.26 * saw0 + 0.26 * saw1 + 0.14 * pwm * (0.25 + smoothTimbre * 0.75) + 0.44 * sub
-            let warmCut = target.resonance > 0.30 ? smoothCutoff : min(smoothCutoff, 4200.0)
-            raw = svfLowpass(mix, cutoffHz: warmCut, resonance: max(0.18, target.resonance))
+            let sawMix = s0 * 0.28 + (s1 + s2) * 0.22 + (s3 + s4) * 0.16
+            let mix = sawMix + sub * 0.38
+            let activeCut = min(9800.0, smoothCutoff + envCutBoost)
+            let activeRes = min(0.84, max(0.08, target.resonance + envResBoost))
+            raw = svfLowpass(mix, cutoffHz: activeCut, resonance: activeRes)
+            stereoWidthBias = (s1 - s2 + (s3 - s4) * 0.6) * 0.10
 
         case .fmSynth:
+            // Warm Analog Brass / FM Glass Pluck Keys
             let ratio: Float = smoothTimbre > 0.6 ? 3.0 : 2.0
             modPhase += dt * ratio
             if modPhase >= 1.0 { modPhase -= 1.0 }
-            let modIndex = 0.4 + smoothTimbre * 5.2
+            let modIndex = (0.35 + smoothTimbre * 2.4) * (0.45 + pluckEnv * 0.85)
             let mod = sinf(modPhase * 2.0 * Float.pi)
             let carrier = sinf(phase0 * 2.0 * Float.pi + modIndex * mod)
-            let harmonic = 0.28 * smoothTimbre * sinf(phase0 * 4.0 * Float.pi + mod * 1.8)
-            raw = svfLowpass((carrier + harmonic) * 0.72, cutoffHz: max(1800, smoothCutoff * 1.5), resonance: 0.18)
+            let harmonic = 0.24 * smoothTimbre * sinf(phase0 * 4.0 * Float.pi + mod * 1.4)
+            raw = svfLowpass((carrier + harmonic) * 0.72, cutoffHz: min(8200.0, smoothCutoff + envCutBoost), resonance: min(0.65, target.resonance + 0.10))
 
         case .wavetable:
             let pos = smoothTimbre * Float(Self.tableCount - 1)
@@ -377,11 +397,11 @@ private final class SynthVoiceDSP {
             let frac = pos - Float(idxA)
             let sA = sampleWavetable(table: idxA, phase: phase0)
             let sB = sampleWavetable(table: idxB, phase: phase0)
-            phase1 += dt * 0.997
+            phase1 += dt * 0.996
             if phase1 >= 1.0 { phase1 -= 1.0 }
             let detuned = sampleWavetable(table: idxB, phase: phase1)
-            let mixed = (sA + (sB - sA) * frac) * 0.72 + detuned * 0.28
-            raw = svfLowpass(mixed, cutoffHz: smoothCutoff * 1.35, resonance: target.resonance)
+            let mixed = (sA + (sB - sA) * frac) * 0.70 + detuned * 0.30
+            raw = svfLowpass(mixed, cutoffHz: min(8800.0, smoothCutoff * 1.25 + envCutBoost), resonance: min(0.82, target.resonance + envResBoost))
 
         case .granularSynth:
             // Feed warm harmonic + shimmer into ring pool continuously
@@ -420,19 +440,20 @@ private final class SynthVoiceDSP {
             raw = svfLowpass((g0 + g1 + g2 + g3) * 0.48, cutoffHz: min(4800.0, smoothCutoff * 1.1), resonance: 0.22)
 
         case .ambientPad:
-            phase1 += dt * 1.006
-            if phase1 >= 1.0 { phase1 -= 1.0 }
-            phase2 += dt * 0.994
-            if phase2 >= 1.0 { phase2 -= 1.0 }
-            phase3 += dt * 0.5 // warm -1 octave sub-sine
-            if phase3 >= 1.0 { phase3 -= 1.0 }
+            // Lush Cinematic Space Pad (4 detuned oscillators + -1 oct sub + 5th shimmer)
+            phase1 += dt * 1.0065; if phase1 >= 1.0 { phase1 -= 1.0 }
+            phase2 += dt * 0.9935; if phase2 >= 1.0 { phase2 -= 1.0 }
+            phase3 += dt * 0.5; if phase3 >= 1.0 { phase3 -= 1.0 }
+            phase4 += dt * 1.498; if phase4 >= 1.0 { phase4 -= 1.0 }
 
             let s0 = (2.0 * phase0 - 1.0) - polyBLEP(t: phase0, dt: dt)
-            let s1 = (2.0 * phase1 - 1.0) - polyBLEP(t: phase1, dt: dt * 1.006)
-            let s2 = (2.0 * phase2 - 1.0) - polyBLEP(t: phase2, dt: dt * 0.994)
-            let s3 = sinf(phase3 * 2.0 * Float.pi)
-            let driftCut = min(4200.0, smoothCutoff * (0.68 + 0.28 * sinf(lfoPhase * 2.0 * Float.pi)))
-            raw = svfLowpass((s0 + s1 + s2) * 0.24 + s3 * (0.20 + smoothTimbre * 0.18), cutoffHz: driftCut, resonance: 0.22)
+            let s1 = (2.0 * phase1 - 1.0) - polyBLEP(t: phase1, dt: dt * 1.0065)
+            let s2 = (2.0 * phase2 - 1.0) - polyBLEP(t: phase2, dt: dt * 0.9935)
+            let sub = sinf(phase3 * 2.0 * Float.pi)
+            let fifthShimmer = sinf(phase4 * 2.0 * Float.pi) * (0.10 + smoothTimbre * 0.16)
+            let driftCut = min(5600.0, smoothCutoff * (0.72 + 0.28 * sinf(lfoPhase * 2.0 * Float.pi)))
+            raw = svfLowpass((s0 + s1 + s2) * 0.23 + sub * (0.28 + smoothTimbre * 0.14) + fifthShimmer, cutoffHz: driftCut, resonance: min(0.55, target.resonance + 0.12))
+            stereoWidthBias = (s1 - s2) * 0.14
 
         case .choir:
             phase1 += dt * 1.0035
@@ -493,19 +514,17 @@ private final class SynthVoiceDSP {
             raw = svfLowpass((p0 + p1 + p2 + p3) * 0.48 * strikeGain, cutoffHz: min(5500.0, smoothCutoff * 1.25), resonance: 0.10)
 
         case .drone:
-            phase1 += dt * 0.5
-            if phase1 >= 1.0 { phase1 -= 1.0 }
-            phase2 += dt * 0.25 // sub-2-octave foundation
-            if phase2 >= 1.0 { phase2 -= 1.0 }
-            phase3 += dt * 1.498
-            if phase3 >= 1.0 { phase3 -= 1.0 }
-
-            let root = sinf(phase0 * 2.0 * Float.pi)
+            // Deep Analog Sub / Acid 303 Bass with resonant ladder squelch
+            phase1 += dt * 0.5; if phase1 >= 1.0 { phase1 -= 1.0 }
+            phase2 += dt * 0.25; if phase2 >= 1.0 { phase2 -= 1.0 }
+            let saw = (2.0 * phase0 - 1.0) - polyBLEP(t: phase0, dt: dt)
+            let sqr: Float = (phase0 < 0.5 ? 1.0 : -1.0) + polyBLEP(t: phase0, dt: dt) - polyBLEP(t: (phase0 + 0.5).truncatingRemainder(dividingBy: 1.0), dt: dt)
             let sub1 = sinf(phase1 * 2.0 * Float.pi)
             let sub2 = sinf(phase2 * 2.0 * Float.pi)
-            let fifth = sinf(phase3 * 2.0 * Float.pi)
-            let folded = tanhf((root + sub1 * 0.7) * (1.2 + smoothTimbre * 2.2))
-            raw = svfLowpass(sub2 * 0.42 + sub1 * 0.32 + folded * 0.38 + fifth * 0.22, cutoffHz: smoothCutoff * 0.55, resonance: 0.18)
+            let body = saw * (0.45 + smoothTimbre * 0.25) + sqr * 0.24 + sub1 * 0.42 + sub2 * 0.24
+            let acidCut = min(6800.0, smoothCutoff * 0.85 + envCutBoost * 1.25)
+            let acidRes = min(0.84, max(0.18, target.resonance + envResBoost * 1.2))
+            raw = svfLowpass(tanhf(body * 1.1), cutoffHz: acidCut, resonance: acidRes)
 
         case .physicalModeling:
             let stringMask = stringSize - 1
@@ -553,8 +572,8 @@ private final class SynthVoiceDSP {
             ? (1.0 / (1.0 + max(0, target.distanceMeters - 0.4) * 0.22))
             : 1.0
 
-        var outL = mono * leftGain * distAtten
-        var outR = mono * rightGain * distAtten
+        var outL = (mono + stereoWidthBias) * leftGain * distAtten
+        var outR = (mono - stereoWidthBias) * rightGain * distAtten
 
         if target.spatialEnabled {
             // Interaural Time Difference (up to 0.62 ms ≈ 27 samples @ 44.1 kHz)
@@ -687,20 +706,20 @@ final class MultiVoiceSoundscapeDSP {
         self.delayBufL = [Float](repeating: 0, count: delayBufSize)
         self.delayBufR = [Float](repeating: 0, count: delayBufSize)
 
-        self.echoBufSize = Int(sr * 1.8)
+        self.echoBufSize = Int(sr * 2.4)
         self.echoBufL = [Float](repeating: 0, count: echoBufSize)
         self.echoBufR = [Float](repeating: 0, count: echoBufSize)
 
         let scale = sr / 44100.0
-        self.revCombL0 = [Float](repeating: 0, count: max(64, Int(1557 * scale)))
-        self.revCombL1 = [Float](repeating: 0, count: max(64, Int(1617 * scale)))
-        self.revCombL2 = [Float](repeating: 0, count: max(64, Int(1491 * scale)))
-        self.revCombL3 = [Float](repeating: 0, count: max(64, Int(1422 * scale)))
+        self.revCombL0 = [Float](repeating: 0, count: max(64, Int(2111 * scale)))
+        self.revCombL1 = [Float](repeating: 0, count: max(64, Int(2179 * scale)))
+        self.revCombL2 = [Float](repeating: 0, count: max(64, Int(2017 * scale)))
+        self.revCombL3 = [Float](repeating: 0, count: max(64, Int(1931 * scale)))
 
-        self.revCombR0 = [Float](repeating: 0, count: max(64, Int(1580 * scale)))
-        self.revCombR1 = [Float](repeating: 0, count: max(64, Int(1640 * scale)))
-        self.revCombR2 = [Float](repeating: 0, count: max(64, Int(1514 * scale)))
-        self.revCombR3 = [Float](repeating: 0, count: max(64, Int(1445 * scale)))
+        self.revCombR0 = [Float](repeating: 0, count: max(64, Int(2143 * scale)))
+        self.revCombR1 = [Float](repeating: 0, count: max(64, Int(2213 * scale)))
+        self.revCombR2 = [Float](repeating: 0, count: max(64, Int(2053 * scale)))
+        self.revCombR3 = [Float](repeating: 0, count: max(64, Int(1973 * scale)))
 
         self.revApL0 = [Float](repeating: 0, count: max(32, Int(556 * scale)))
         self.revApL1 = [Float](repeating: 0, count: max(32, Int(441 * scale)))
@@ -787,9 +806,9 @@ final class MultiVoiceSoundscapeDSP {
         let echoAmt = applyFX ? eff(fx.echo) : 0
         let reverbAmt = applyFX ? eff(fx.reverb) : 0
         let spatialOn = applyFX && fx.spatialAudio.enabled
-        let echoTap1 = max(1, Int(sampleRate * 0.34))
-        let echoTap2 = max(1, Int(sampleRate * 0.56))
-        let echoTap3 = max(1, Int(sampleRate * 0.82))
+        let echoTap1 = max(1, Int(sampleRate * 0.38))
+        let echoTap2 = max(1, Int(sampleRate * 0.57))
+        let echoTap3 = max(1, Int(sampleRate * 0.95))
 
         if packet.swishID != lastSwishID && packet.swishIntensity > 0.08 {
             lastSwishID = packet.swishID
@@ -1015,23 +1034,23 @@ final class MultiVoiceSoundscapeDSP {
                     echoLpL += 0.28 * (wetL - echoLpL)
                     echoLpR += 0.28 * (wetR - echoLpR)
 
-                    let echoFb = min(0.62, 0.28 + echoAmt * 0.34)
-                    echoBufL[echoWrite] = sL * 0.65 + echoLpL * echoFb
-                    echoBufR[echoWrite] = sR * 0.65 + echoLpR * echoFb
-                    sL += echoLpL * echoAmt * 0.62
-                    sR += echoLpR * echoAmt * 0.62
+                    let echoFb = min(0.74, 0.36 + echoAmt * 0.38)
+                    echoBufL[echoWrite] = sL * 0.65 + echoLpR * echoFb * 0.85 + echoLpL * echoFb * 0.15
+                    echoBufR[echoWrite] = sR * 0.65 + echoLpL * echoFb * 0.85 + echoLpR * echoFb * 0.15
+                    sL += echoLpL * echoAmt * 0.72
+                    sR += echoLpR * echoAmt * 0.72
                 } else {
-                    echoBufL[echoWrite] *= 0.90
-                    echoBufR[echoWrite] *= 0.90
+                    echoBufL[echoWrite] *= 0.92
+                    echoBufR[echoWrite] *= 0.92
                 }
                 echoWrite = (echoWrite + 1) % echoBufSize
 
-                // 9. Stereo Schroeder/Freeverb Hall Reverb
+                // 9. Long Spacey Stereo Schroeder/Freeverb Hall Reverb
                 if reverbAmt > 0.001 {
-                    let wetInL = sL * 0.32
-                    let wetInR = sR * 0.32
-                    let damp: Float = 0.42
-                    let roomFB: Float = 0.78 + reverbAmt * 0.11
+                    let wetInL = sL * 0.34
+                    let wetInR = sR * 0.34
+                    let damp: Float = 0.34
+                    let roomFB: Float = min(0.942, 0.83 + reverbAmt * 0.11)
 
                     @inline(__always)
                     func comb(_ x: Float, buf: inout [Float], idx: inout Int, lp: inout Float) -> Float {

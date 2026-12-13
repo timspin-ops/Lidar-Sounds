@@ -78,6 +78,8 @@ enum TrackingSourceID: String, CaseIterable, Codable, Identifiable, Hashable, Se
     case eyebrowRaise
     case eyebrowRaiseLeft
     case eyebrowRaiseRight
+    case eyeOpenLeft
+    case eyeOpenRight
     case blinkLeft
     case blinkRight
     case headYaw
@@ -107,8 +109,10 @@ enum TrackingSourceID: String, CaseIterable, Codable, Identifiable, Hashable, Se
         case .eyebrowRaise: return "Eyebrow Raise"
         case .eyebrowRaiseLeft: return "Eyebrow Raise L"
         case .eyebrowRaiseRight: return "Eyebrow Raise R"
-        case .blinkLeft: return "Blink Left"
-        case .blinkRight: return "Blink Right"
+        case .eyeOpenLeft: return "Eye Open L"
+        case .eyeOpenRight: return "Eye Open R"
+        case .blinkLeft: return "Eye Closed L (Blink)"
+        case .blinkRight: return "Eye Closed R (Blink)"
         case .headYaw: return "Head Yaw"
         case .headPitch: return "Head Pitch"
         case .headRoll: return "Head Roll"
@@ -134,6 +138,8 @@ enum TrackingSourceID: String, CaseIterable, Codable, Identifiable, Hashable, Se
         case .eyebrowRaise: return "/auralis/eyebrowRaise"
         case .eyebrowRaiseLeft: return "/auralis/eyebrowRaiseLeft"
         case .eyebrowRaiseRight: return "/auralis/eyebrowRaiseRight"
+        case .eyeOpenLeft: return "/auralis/eyeOpenLeft"
+        case .eyeOpenRight: return "/auralis/eyeOpenRight"
         case .blinkLeft: return "/auralis/blinkLeft"
         case .blinkRight: return "/auralis/blinkRight"
         case .headYaw: return "/auralis/headYaw"
@@ -241,8 +247,11 @@ struct MIDIMappingRule: Identifiable, Codable, Equatable, Sendable {
     var source: TrackingSourceID = .smile
     var outputType: MIDIOutputType = .cc
     var channel: Int = 1 // 1...16
-    var midiNumber: Int = 11 // 0...127 (CC#, Note#, or Program#)
-    var noteHigh: Int = 72 // Optional upper note when sweeping notes continuously
+    var midiNumber: Int = 11 // 0...127 (CC#, Note# Low, or Program#)
+    var noteHigh: Int = 72 // Upper note when sweeping scale notes continuously
+    var noteContinuous: Bool = false // false = single trigger note; true = continuous melodic sweep
+    var noteVelocity: Int = 100 // 1...127
+    var noteScale: MusicalScale = .pentatonic
     var triggerThreshold: Float = 0.45 // Threshold for Gate Note / Program Change
     var scale: Float = 1.0 // 0.25...3.0
     var inverted: Bool = false
@@ -251,6 +260,68 @@ struct MIDIMappingRule: Identifiable, Codable, Equatable, Sendable {
     var deadZone: Float = 0.04 // 0.0...0.35
     var minValue: Float = 0.0 // 0.0...1.0
     var maxValue: Float = 1.0 // 0.0...1.0
+
+    init(
+        id: UUID = UUID(),
+        enabled: Bool = true,
+        source: TrackingSourceID = .smile,
+        outputType: MIDIOutputType = .cc,
+        channel: Int = 1,
+        midiNumber: Int = 11,
+        noteHigh: Int = 72,
+        noteContinuous: Bool = false,
+        noteVelocity: Int = 100,
+        noteScale: MusicalScale = .pentatonic,
+        triggerThreshold: Float = 0.45,
+        scale: Float = 1.0,
+        inverted: Bool = false,
+        curve: MappingCurve = .linear,
+        smoothing: Float = 0.25,
+        deadZone: Float = 0.04,
+        minValue: Float = 0.0,
+        maxValue: Float = 1.0
+    ) {
+        self.id = id
+        self.enabled = enabled
+        self.source = source
+        self.outputType = outputType
+        self.channel = channel
+        self.midiNumber = midiNumber
+        self.noteHigh = noteHigh
+        self.noteContinuous = noteContinuous
+        self.noteVelocity = noteVelocity
+        self.noteScale = noteScale
+        self.triggerThreshold = triggerThreshold
+        self.scale = scale
+        self.inverted = inverted
+        self.curve = curve
+        self.smoothing = smoothing
+        self.deadZone = deadZone
+        self.minValue = minValue
+        self.maxValue = maxValue
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        source = try c.decodeIfPresent(TrackingSourceID.self, forKey: .source) ?? .smile
+        outputType = try c.decodeIfPresent(MIDIOutputType.self, forKey: .outputType) ?? .cc
+        channel = try c.decodeIfPresent(Int.self, forKey: .channel) ?? 1
+        midiNumber = try c.decodeIfPresent(Int.self, forKey: .midiNumber) ?? 11
+        noteHigh = try c.decodeIfPresent(Int.self, forKey: .noteHigh) ?? 72
+        noteContinuous = try c.decodeIfPresent(Bool.self, forKey: .noteContinuous) ?? false
+        noteVelocity = try c.decodeIfPresent(Int.self, forKey: .noteVelocity) ?? 100
+        noteScale = try c.decodeIfPresent(MusicalScale.self, forKey: .noteScale) ?? .pentatonic
+        triggerThreshold = try c.decodeIfPresent(Float.self, forKey: .triggerThreshold) ?? 0.45
+        scale = try c.decodeIfPresent(Float.self, forKey: .scale) ?? 1.0
+        inverted = try c.decodeIfPresent(Bool.self, forKey: .inverted) ?? false
+        curve = try c.decodeIfPresent(MappingCurve.self, forKey: .curve) ?? .linear
+        smoothing = try c.decodeIfPresent(Float.self, forKey: .smoothing) ?? 0.25
+        deadZone = try c.decodeIfPresent(Float.self, forKey: .deadZone) ?? 0.04
+        minValue = try c.decodeIfPresent(Float.self, forKey: .minValue) ?? 0.0
+        maxValue = try c.decodeIfPresent(Float.self, forKey: .maxValue) ?? 1.0
+    }
 
     nonisolated func shape(rawValue: Float, isBipolar: Bool) -> Float {
         let clampedScale = max(0.1, min(4.0, scale))
@@ -291,13 +362,18 @@ struct MIDIMappingRule: Identifiable, Codable, Equatable, Sendable {
         case .cc:
             return "CC \(midiNumber) · Ch \(channel)"
         case .note:
-            return "Note \(midiNumber) · Ch \(channel)"
+            if noteContinuous {
+                let lo = ExternalOutputBridge.midiNoteName(min(midiNumber, noteHigh))
+                let hi = ExternalOutputBridge.midiNoteName(max(midiNumber, noteHigh))
+                return "Notes \(lo)–\(hi) \(noteScale.rawValue) · Ch \(channel)"
+            }
+            return "Note \(ExternalOutputBridge.midiNoteName(midiNumber)) · Ch \(channel)"
         case .pitchBend:
             return "Pitch Bend · Ch \(channel)"
         case .channelPressure:
             return "Ch Pressure · Ch \(channel)"
         case .polyAftertouch:
-            return "Poly AT \(midiNumber) · Ch \(channel)"
+            return "Poly AT \(ExternalOutputBridge.midiNoteName(midiNumber)) · Ch \(channel)"
         case .mpePitch:
             return "MPE Pitch · Ch \(max(2, channel))"
         case .mpePressure:
@@ -353,7 +429,7 @@ final class ExternalOutputBridge: ObservableObject {
 
     @Published var oscHost: String = "192.168.1.100"
     @Published var oscPort: String = "9000"
-    @Published var outputRateHz: Int = 30 {
+    @Published var outputRateHz: Int = 20 {
         didSet {
             if ![10, 20, 30, 60].contains(outputRateHz) {
                 outputRateHz = max(10, min(60, outputRateHz))
@@ -410,6 +486,7 @@ final class ExternalOutputBridge: ObservableObject {
     private var lastSentPolyAT: [UInt16: UInt8] = [:]
     private var lastSentProgram: [UInt8: UInt8] = [:]
     private var activeRuleNotes: [UUID: (channel: UInt8, note: UInt8)] = [:]
+    private var lastRuleNoteTime: [UUID: TimeInterval] = [:]
     private var previousThresholdState: [UUID: Bool] = [:]
 
     // OSC change detection & rate limiting
@@ -858,6 +935,44 @@ final class ExternalOutputBridge: ObservableObject {
         return target
     }
 
+    nonisolated static func midiNoteName(_ note: Int) -> String {
+        let clamped = max(0, min(127, note))
+        let names = MusicalPitchMapper.rootNoteNames
+        return "\(names[clamped % 12])\((clamped / 12) - 1)"
+    }
+
+    nonisolated static func quantizedMIDINote(
+        value: Float,
+        low: Int,
+        high: Int,
+        scale: MusicalScale,
+        previous: UInt8?,
+        hysteresis: Float = 0.18
+    ) -> UInt8 {
+        let raw = stableMIDINote(
+            value: value,
+            low: min(low, high),
+            high: max(low, high),
+            ascending: true,
+            previous: previous,
+            hysteresis: hysteresis
+        )
+        let intervals = scale.intervals(customPitchClasses: [0, 2, 4, 7, 9])
+        if scale == .chromatic || intervals.isEmpty { return raw }
+        var best = Int(raw)
+        var bestDist = 999
+        let lo = max(0, min(127, min(low, high)))
+        let hi = max(lo, min(127, max(low, high)))
+        for candidate in lo...hi where intervals.contains(candidate % 12) {
+            let d = abs(candidate - Int(raw))
+            if d < bestDist {
+                bestDist = d
+                best = candidate
+            }
+        }
+        return UInt8(best)
+    }
+
     nonisolated static func pitchBendBytes(value: Float, channel: UInt8) -> [UInt8] {
         let bend14 = Int((max(0, min(1, value)) * 16383).rounded())
         return [
@@ -903,6 +1018,8 @@ final class ExternalOutputBridge: ObservableObject {
             activeSources[.eyebrowRaise] = expr.browRaiseAmount
             activeSources[.eyebrowRaiseLeft] = expr.leftBrowRaise
             activeSources[.eyebrowRaiseRight] = expr.rightBrowRaise
+            activeSources[.eyeOpenLeft] = expr.leftEyeOpenness
+            activeSources[.eyeOpenRight] = expr.rightEyeOpenness
             activeSources[.blinkLeft] = expr.blinkLeft
             activeSources[.blinkRight] = expr.blinkRight
             activeSources[.headYaw] = expr.headYaw
@@ -956,7 +1073,7 @@ final class ExternalOutputBridge: ObservableObject {
                 }
                 smoothedRuleValues[rule.id] = smoothed
 
-                appendMIDIMessages(for: rule, value: smoothed, into: &batch)
+                appendMIDIMessages(for: rule, value: smoothed, now: now, into: &batch)
             }
             if !batch.isEmpty {
                 sendMIDIBatch(batch)
@@ -974,7 +1091,7 @@ final class ExternalOutputBridge: ObservableObject {
         }
     }
 
-    private func appendMIDIMessages(for rule: MIDIMappingRule, value: Float, into batch: inout [[UInt8]]) {
+    private func appendMIDIMessages(for rule: MIDIMappingRule, value: Float, now: TimeInterval, into batch: inout [[UInt8]]) {
         let ch = UInt8(max(0, min(15, rule.channel - 1)))
         let mpeCh = UInt8(max(1, min(15, rule.channel - 1)))
         let midiNum = UInt8(max(0, min(127, rule.midiNumber)))
@@ -987,7 +1104,8 @@ final class ExternalOutputBridge: ObservableObject {
         case .cc:
             let cacheKey = UInt16(midiNum) | (UInt16(ch) << 7)
             let prev = lastSentCC[cacheKey]
-            if prev == nil || abs(Int(val7) - Int(prev!)) >= 1 {
+            let atBoundary = (val7 == 0 || val7 == 127) && prev != val7
+            if prev == nil || atBoundary || abs(Int(val7) - Int(prev!)) >= 2 {
                 lastSentCC[cacheKey] = val7
                 batch.append([0xB0 | ch, midiNum, val7])
             }
@@ -995,29 +1113,33 @@ final class ExternalOutputBridge: ObservableObject {
         case .pitchBend:
             let bend14 = max(0, min(16383, Int((value * 16383.0).rounded())))
             let prev = lastSentBend[ch] ?? 8192
-            if lastSentBend[ch] == nil || abs(bend14 - prev) >= 16 {
-                lastSentBend[ch] = bend14
-                batch.append([0xE0 | ch, UInt8(bend14 & 0x7F), UInt8((bend14 >> 7) & 0x7F)])
+            let atCenter = abs(bend14 - 8192) <= 32 && prev != 8192
+            if lastSentBend[ch] == nil || atCenter || abs(bend14 - prev) >= 64 {
+                let target = atCenter ? 8192 : bend14
+                lastSentBend[ch] = target
+                batch.append([0xE0 | ch, UInt8(target & 0x7F), UInt8((target >> 7) & 0x7F)])
             }
 
         case .mpePitch:
             let bend14 = max(0, min(16383, Int((value * 16383.0).rounded())))
             let prev = lastSentBend[mpeCh] ?? 8192
-            if lastSentBend[mpeCh] == nil || abs(bend14 - prev) >= 16 {
-                lastSentBend[mpeCh] = bend14
-                batch.append([0xE0 | mpeCh, UInt8(bend14 & 0x7F), UInt8((bend14 >> 7) & 0x7F)])
+            let atCenter = abs(bend14 - 8192) <= 32 && prev != 8192
+            if lastSentBend[mpeCh] == nil || atCenter || abs(bend14 - prev) >= 64 {
+                let target = atCenter ? 8192 : bend14
+                lastSentBend[mpeCh] = target
+                batch.append([0xE0 | mpeCh, UInt8(target & 0x7F), UInt8((target >> 7) & 0x7F)])
             }
 
         case .channelPressure:
             let prev = lastSentPressure[ch]
-            if prev == nil || abs(Int(val7) - Int(prev!)) >= 1 {
+            if prev == nil || abs(Int(val7) - Int(prev!)) >= 2 || ((val7 == 0 || val7 == 127) && prev != val7) {
                 lastSentPressure[ch] = val7
                 batch.append([0xD0 | ch, val7])
             }
 
         case .mpePressure:
             let prev = lastSentPressure[mpeCh]
-            if prev == nil || abs(Int(val7) - Int(prev!)) >= 1 {
+            if prev == nil || abs(Int(val7) - Int(prev!)) >= 2 || ((val7 == 0 || val7 == 127) && prev != val7) {
                 lastSentPressure[mpeCh] = val7
                 batch.append([0xD0 | mpeCh, val7])
             }
@@ -1025,7 +1147,7 @@ final class ExternalOutputBridge: ObservableObject {
         case .mpeTimbre:
             let cacheKey = UInt16(74) | (UInt16(mpeCh) << 7)
             let prev = lastSentCC[cacheKey]
-            if prev == nil || abs(Int(val7) - Int(prev!)) >= 1 {
+            if prev == nil || abs(Int(val7) - Int(prev!)) >= 2 || ((val7 == 0 || val7 == 127) && prev != val7) {
                 lastSentCC[cacheKey] = val7
                 batch.append([0xB0 | mpeCh, 74, val7])
             }
@@ -1033,27 +1155,55 @@ final class ExternalOutputBridge: ObservableObject {
         case .polyAftertouch:
             let cacheKey = UInt16(midiNum) | (UInt16(ch) << 7)
             let prev = lastSentPolyAT[cacheKey]
-            if prev == nil || abs(Int(val7) - Int(prev!)) >= 1 {
+            if prev == nil || abs(Int(val7) - Int(prev!)) >= 2 || ((val7 == 0 || val7 == 127) && prev != val7) {
                 lastSentPolyAT[cacheKey] = val7
                 batch.append([0xA0 | ch, midiNum, val7])
             }
 
         case .note:
-            let isTriggered = value >= max(0.05, min(0.95, rule.triggerThreshold))
-            let wasTriggered = previousThresholdState[rule.id] ?? false
-            if isTriggered && !wasTriggered {
-                if let old = activeRuleNotes.removeValue(forKey: rule.id) {
-                    batch.append([0x80 | old.channel, old.note, 0])
+            let vel = UInt8(max(1, min(127, rule.noteVelocity)))
+            if rule.noteContinuous {
+                let isActive = value >= max(0.05, min(0.85, rule.triggerThreshold * 0.5))
+                if !isActive {
+                    if let old = activeRuleNotes.removeValue(forKey: rule.id) {
+                        batch.append([0x80 | old.channel, old.note, 0])
+                    }
+                    return
                 }
-                let vel = UInt8(max(40, min(127, Int(45 + value * 82))))
-                batch.append([0x90 | ch, midiNum, vel])
-                activeRuleNotes[rule.id] = (channel: ch, note: midiNum)
-            } else if !isTriggered && wasTriggered {
-                if let old = activeRuleNotes.removeValue(forKey: rule.id) {
-                    batch.append([0x80 | old.channel, old.note, 0])
+                let prevNote = activeRuleNotes[rule.id]?.note
+                let targetNote = Self.quantizedMIDINote(
+                    value: value,
+                    low: rule.midiNumber,
+                    high: rule.noteHigh,
+                    scale: rule.noteScale,
+                    previous: prevNote
+                )
+                let lastTime = lastRuleNoteTime[rule.id] ?? 0
+                if prevNote != targetNote && (now - lastTime >= 0.07) {
+                    if let old = activeRuleNotes.removeValue(forKey: rule.id) {
+                        batch.append([0x80 | old.channel, old.note, 0])
+                    }
+                    batch.append([0x90 | ch, targetNote, vel])
+                    activeRuleNotes[rule.id] = (channel: ch, note: targetNote)
+                    lastRuleNoteTime[rule.id] = now
                 }
+            } else {
+                let isTriggered = value >= max(0.05, min(0.95, rule.triggerThreshold))
+                let wasTriggered = previousThresholdState[rule.id] ?? false
+                if isTriggered && !wasTriggered {
+                    if let old = activeRuleNotes.removeValue(forKey: rule.id) {
+                        batch.append([0x80 | old.channel, old.note, 0])
+                    }
+                    batch.append([0x90 | ch, midiNum, vel])
+                    activeRuleNotes[rule.id] = (channel: ch, note: midiNum)
+                    lastRuleNoteTime[rule.id] = now
+                } else if !isTriggered && wasTriggered {
+                    if let old = activeRuleNotes.removeValue(forKey: rule.id) {
+                        batch.append([0x80 | old.channel, old.note, 0])
+                    }
+                }
+                previousThresholdState[rule.id] = isTriggered
             }
-            previousThresholdState[rule.id] = isTriggered
 
         case .programChange:
             let isTriggered = value >= max(0.05, min(0.95, rule.triggerThreshold))
