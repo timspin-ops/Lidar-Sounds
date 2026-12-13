@@ -22,6 +22,7 @@ jobs:
 
       - name: Build LidarSounds (Generic iOS)
         run: |
+          set -o pipefail
           xcodebuild build \
             -project LidarSounds.xcodeproj \
             -scheme LidarSounds \
@@ -29,7 +30,11 @@ jobs:
             -destination 'generic/platform=iOS' \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="" 2>&1 | tee build.log || {
+              echo "=== COMPILER ERRORS ==="
+              grep -E "error:" build.log | head -n 40
+              exit 65
+            }
 
       - name: Run Unit Tests on iPhone Simulator
         run: |

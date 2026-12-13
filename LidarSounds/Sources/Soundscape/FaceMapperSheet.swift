@@ -2,7 +2,6 @@ import SwiftUI
 
 /// Unified Interactive Face Outline Mapper for Synth Effects, MIDI (Notes & CCs),
 /// Inline Expression Calibration, and Live Diagnostics.
-@MainActor
 struct FaceMapperSheet: View {
     enum Tab: String, CaseIterable, Identifiable, Hashable {
         case synth = "SYNTH"
