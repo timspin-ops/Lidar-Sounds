@@ -289,8 +289,11 @@ struct AuralisConnectionWizard: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8))
 
                     Button("Connect") {
-                        output.oscEnabled = true
-                        output.reconnectOSC()
+                        if output.oscEnabled {
+                            output.reconnectOSC()
+                        } else {
+                            output.oscEnabled = true
+                        }
                     }
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 12)
@@ -306,6 +309,9 @@ struct AuralisConnectionWizard: View {
                         .foregroundStyle(.white.opacity(0.75))
                     Spacer()
                     Button("Send Test Ping") {
+                        if !output.oscEnabled {
+                            output.oscEnabled = true
+                        }
                         output.sendTestNote()
                     }
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -315,6 +321,11 @@ struct AuralisConnectionWizard: View {
                     .foregroundStyle(.black)
                     .clipShape(Capsule())
                 }
+
+                Text("Use your PC's IPv4 Address (e.g. 192.168.0.110, NOT Default Gateway 192.168.0.1). In Surge XT: Menu → OSC Settings → Enable OSC In (Port 9000). On iPhone: Settings → SoundJester → Local Network = ON.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.68))
+                    .fixedSize(horizontal: false, vertical: true)
 
             case .usb:
                 infoBox(

@@ -366,6 +366,9 @@ struct MIDIMappingRule: Identifiable, Codable, Equatable, Sendable {
         case .disabled:
             return "Disabled"
         case .cc:
+            if let name = ExternalOutputBridge.friendlyCCName(midiNumber) {
+                return "\(name) (CC \(midiNumber)) · Ch \(channel)"
+            }
             return "CC \(midiNumber) · Ch \(channel)"
         case .note:
             if noteContinuous {
@@ -409,6 +412,25 @@ struct MIDIOutputReadout: Identifiable, Equatable, Sendable {
 @MainActor
 final class ExternalOutputBridge: ObservableObject {
     private static let rulesStorageKey = "auralis.midiRules.v2"
+    private static let rulesInitializedKey = "auralis.midiRules.initialized.v3"
+    private static let oscHostKey = "auralis.oscHost.v1"
+    private static let oscPortKey = "auralis.oscPort.v1"
+    private static let oscFormatKey = "auralis.oscFormat.v1"
+
+    nonisolated static func friendlyCCName(_ cc: Int) -> String? {
+        switch cc {
+        case 1: return "Mod Wheel"
+        case 7: return "Volume"
+        case 10: return "Pan"
+        case 11: return "Expression"
+        case 71: return "Resonance"
+        case 74: return "Filter Cutoff"
+        case 91: return "Reverb"
+        case 93: return "Chorus"
+        case 94: return "Echo / Delay"
+        default: return nil
+        }
+    }
 
     @Published var midiEnabled: Bool = false {
         didSet {
@@ -439,9 +461,35 @@ final class ExternalOutputBridge: ObservableObject {
         }
     }
 
-    @Published var oscHost: String = "192.168.0.110"
-    @Published var oscPort: String = "9000"
-    @Published var oscFormat: OSCFormatMode = .surgeXT
+    @Published var oscHost: String = UserDefaults.standard.string(forKey: "auralis.oscHost.v1") ?? "192.168.0.110" {
+        didSet {
+            UserDefaults.standard.set(oscHost, forKey: Self.oscHostKey)
+            if oscEnabled && oldValue != oscHost {
+                reconnectOSC()
+            }
+        }
+    }
+    @Published var oscPort: String = UserDefaults.standard.string(forKey: "auralis.oscPort.v1") ?? "9000" {
+        didSet {
+            UserDefaults.standard.set(oscPort, forKey: Self.oscPortKey)
+            if oscEnabled && oldValue != oscPort {
+                reconnectOSC()
+            }
+        }
+    }
+    @Published var oscFormat: OSCFormatMode = {
+        if let raw = UserDefaults.standard.string(forKey: "auralis.oscFormat.v1"),
+           let mode = OSCFormatMode(rawValue: raw) {
+            return mode
+        }
+        return .surgeXT
+    }() {
+        didSet { UserDefaults.standard.set(oscFormat.rawValue, forKey: Self.oscFormatKey) }
+    }
+
+    /// When non-nil (e.g. while calibrating/editing one gesture), ONLY this rule streams live MIDI/OSC.
+    @Published var isolatedPreviewRule: MIDIMappingRule? = nil
+    private var learnMuteUntil: TimeInterval = 0
     @Published var outputRateHz: Int = 20 {
         didSet {
             if ![10, 20, 30, 60].contains(outputRateHz) {
@@ -517,14 +565,27 @@ final class ExternalOutputBridge: ObservableObject {
     // MARK: - Rule Management & Persistence
 
     private static func loadSavedRules() -> [MIDIMappingRule] {
-        guard let data = UserDefaults.standard.data(forKey: rulesStorageKey),
-              let decoded = try? JSONDecoder().decode([MIDIMappingRule].self, from: data) else {
-            return []
+        if let data = UserDefaults.standard.data(forKey: rulesStorageKey),
+           let decoded = try? JSONDecoder().decode([MIDIMappingRule].self, from: data) {
+            if !decoded.isEmpty || UserDefaults.standard.bool(forKey: rulesInitializedKey) {
+                return decoded
+            }
         }
-        return decoded
+        UserDefaults.standard.set(true, forKey: rulesInitializedKey)
+        let defaults: [MIDIMappingRule] = [
+            MIDIMappingRule(source: .mouthOpen, outputType: .cc, channel: 1, midiNumber: 74, curve: .exponential),
+            MIDIMappingRule(source: .eyebrowRaise, outputType: .cc, channel: 1, midiNumber: 71, curve: .linear),
+            MIDIMappingRule(source: .smile, outputType: .cc, channel: 1, midiNumber: 11, curve: .linear),
+            MIDIMappingRule(source: .headPitch, outputType: .note, channel: 1, midiNumber: 48, noteHigh: 72, noteContinuous: true, noteVelocity: 100, noteScale: .pentatonic, triggerThreshold: 0.15)
+        ]
+        if let data = try? JSONEncoder().encode(defaults) {
+            UserDefaults.standard.set(data, forKey: rulesStorageKey)
+        }
+        return defaults
     }
 
     private func persistRules() {
+        UserDefaults.standard.set(true, forKey: Self.rulesInitializedKey)
         if let data = try? JSONEncoder().encode(rules) {
             UserDefaults.standard.set(data, forKey: Self.rulesStorageKey)
         }
@@ -801,6 +862,9 @@ final class ExternalOutputBridge: ObservableObject {
             }
         }
         if oscEnabled {
+            if oscConnection == nil {
+                reconnectOSC()
+            }
             if oscFormat == .surgeXT {
                 sendOSC(address: "/mnote", floats: [60.0, 100.0])
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
@@ -812,8 +876,10 @@ final class ExternalOutputBridge: ObservableObject {
         }
     }
 
-    /// Sends a single standards-compliant MIDI event (and Surge XT OSC if enabled) for DAW/Synth Learn.
+    /// Sends an isolated, unmistakable MIDI Learn pulse/sweep (and Surge XT OSC if enabled).
+    /// Temporarily pauses all other rules for 2.5s so DAWs / Surge XT latch cleanly onto ONLY this control.
     func sendLearnPulse(for rule: MIDIMappingRule) {
+        learnMuteUntil = Date.timeIntervalSinceReferenceDate + 2.5
         let ch = UInt8(max(0, min(15, rule.channel - 1)))
         let mpeCh = UInt8(max(1, min(15, rule.channel - 1)))
         let num = UInt8(max(0, min(127, rule.midiNumber)))
@@ -835,7 +901,13 @@ final class ExternalOutputBridge: ObservableObject {
         case .disabled:
             break
         case .cc:
-            emit([0xB0 | ch, num, 96])
+            emit([0xB0 | ch, num, 24])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                emit([0xB0 | ch, num, 96])
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                emit([0xB0 | ch, num, 127])
+            }
         case .note:
             emit([0x90 | ch, num, 100])
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
@@ -855,7 +927,10 @@ final class ExternalOutputBridge: ObservableObject {
         case .mpePressure:
             emit([0xD0 | mpeCh, 90])
         case .mpeTimbre:
-            emit([0xB0 | mpeCh, 74, 96])
+            emit([0xB0 | mpeCh, 74, 24])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                emit([0xB0 | mpeCh, 74, 110])
+            }
         case .programChange:
             emit([0xC0 | ch, num])
         }
@@ -932,9 +1007,24 @@ final class ExternalOutputBridge: ObservableObject {
     }
 
     private func sendOSC(address: String, floats: [Float]) {
-        guard let conn = oscConnection, conn.state == .ready else { return }
+        if oscEnabled && oscConnection == nil {
+            reconnectOSC()
+        }
+        guard let conn = oscConnection else { return }
+        switch conn.state {
+        case .failed, .cancelled:
+            return
+        default:
+            break
+        }
         let data = Self.encodeOSC(address: address, floats: floats)
-        conn.send(content: data, completion: .contentProcessed { _ in })
+        conn.send(content: data, completion: .contentProcessed { [weak self] error in
+            if let error {
+                Task { @MainActor [weak self] in
+                    self?.oscStatus = "UDP Error: \(error.localizedDescription)"
+                }
+            }
+        })
         if let first = floats.first {
             lastOSCPacket = String(format: "%@ = %.2f", address, first)
         } else {
@@ -1118,9 +1208,10 @@ final class ExternalOutputBridge: ObservableObject {
 
         // Layer 2: User-defined MIDI Rules (sent to CoreMIDI/BLE MIDI and/or Surge XT OSC)
         let wantsRuleEval = midiEnabled || (oscEnabled && oscFormat == .surgeXT)
-        if wantsRuleEval {
+        if wantsRuleEval && now >= learnMuteUntil {
+            let activeRuleList: [MIDIMappingRule] = isolatedPreviewRule.map { [$0] } ?? rules
             var batch: [[UInt8]] = []
-            for rule in rules {
+            for rule in activeRuleList {
                 guard rule.enabled, rule.outputType != .disabled else {
                     if let active = activeRuleNotes.removeValue(forKey: rule.id) {
                         batch.append([0x80 | active.channel, active.note, 0])

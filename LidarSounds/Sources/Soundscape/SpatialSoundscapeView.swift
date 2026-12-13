@@ -1004,11 +1004,15 @@ struct SpatialSoundscapeView: View {
                         Text("SOUNDJESTER")
                             .font(.system(size: 12, weight: .black, design: .monospaced))
                             .tracking(0.6)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                             .foregroundStyle(.white)
                         Text(engine.isMuted
-                             ? (engine.isSynthPreviewActive ? "PREVIEW Â· OTHERWISE PAUSED" : "OUTPUT PAUSED")
+                             ? (engine.isSynthPreviewActive ? "PREVIEW · OTHERWISE PAUSED" : "OUTPUT PAUSED")
                              : "SPATIAL INSTRUMENT")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
                             .foregroundStyle(engine.isMuted && !engine.isSynthPreviewActive ? .orange : .white.opacity(0.68))
                     }
                 }
