@@ -676,21 +676,25 @@ struct FaceMapperSheet: View {
         }
     }
 
-    private func synthTargetBinding(for control: ExpressionControl) -> Binding<GestureEffectTarget> {
-        let getter: () -> GestureEffectTarget = {
-            switch control {
-            case .smile: return engine.gestureMapping.smileTarget
-            case .frown: return engine.gestureMapping.frownTarget
-            case .mouth: return engine.gestureMapping.mouthOpenTarget
-            case .leftBrow, .rightBrow: return engine.gestureMapping.browRaiseTarget
-            case .leftEye, .rightEye: return engine.gestureMapping.eyeOpennessTarget
-            case .headTiltLeft, .headTiltRight: return engine.gestureMapping.headTiltTarget
-            case .reach: return engine.gestureMapping.reachTarget
-            case .armSpread: return engine.gestureMapping.armSpreadTarget
-            case .horizontal: return engine.gestureMapping.horizontalTarget
-            }
+    private func currentSynthTarget(for control: ExpressionControl) -> GestureEffectTarget {
+        switch control {
+        case .smile: return engine.gestureMapping.smileTarget
+        case .frown: return engine.gestureMapping.frownTarget
+        case .mouth: return engine.gestureMapping.mouthOpenTarget
+        case .leftBrow, .rightBrow: return engine.gestureMapping.browRaiseTarget
+        case .leftEye, .rightEye: return engine.gestureMapping.eyeOpennessTarget
+        case .headTiltLeft, .headTiltRight: return engine.gestureMapping.headTiltTarget
+        case .reach: return engine.gestureMapping.reachTarget
+        case .armSpread: return engine.gestureMapping.armSpreadTarget
+        case .horizontal: return engine.gestureMapping.horizontalTarget
         }
-        return Binding(get: getter, set: { engine.setGestureTarget($0, for: control) })
+    }
+
+    private func synthTargetBinding(for control: ExpressionControl) -> Binding<GestureEffectTarget> {
+        Binding(
+            get: { self.currentSynthTarget(for: control) },
+            set: { self.engine.setGestureTarget($0, for: control) }
+        )
     }
 
     private func calibrateEndpoint(_ control: ExpressionControl, isMax: Bool) {
@@ -743,7 +747,7 @@ struct FaceMapperSheet: View {
             return ""
         } else {
             guard let ctrl = expressionControl(for: region.availableControls[0]) else { return "" }
-            let target = synthTargetBinding(for: ctrl).wrappedValue
+            let target = currentSynthTarget(for: ctrl)
             if target == .off { return "" }
             switch target {
             case .filterCutoff: return "CUTOFF"
