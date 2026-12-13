@@ -1,4 +1,4 @@
-name: Deploy to TestFlight
+name: Build iOS & Push to TestFlight
 
 on:
   workflow_dispatch:
@@ -12,6 +12,8 @@ on:
         required: false
         default: "com.timspinops.lidarsounds"
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
