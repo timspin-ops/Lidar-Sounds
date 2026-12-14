@@ -171,7 +171,7 @@ struct FaceMapperSheet: View {
                 Button {
                     engine.calibrateFaceNeutral()
                 } label: {
-                    Label("CALIBRATE BLANK FACE", systemImage: "face.smiling")
+                    Label("BLANK FACE = 0%", systemImage: "face.smiling")
                         .font(.system(size: 10, weight: .black, design: .monospaced))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -180,13 +180,21 @@ struct FaceMapperSheet: View {
                 .tint(.cyan)
                 .disabled(!engine.expressionState.faceTracked)
 
+                Button("Reset") {
+                    engine.faceCalibration = FaceCalibrationConfig()
+                    engine.calibrationFeedback = "All calibration reset to defaults"
+                }
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .buttonStyle(.bordered)
+                .tint(.white.opacity(0.65))
+
                 Picker("Response", selection: $engine.sensorResponseRate) {
                     ForEach(SensorResponseRate.allCases) { rate in
                         Text(rate.rawValue).tag(rate)
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 138)
+                .frame(width: 118)
             }
             if !engine.calibrationFeedback.isEmpty {
                 Text(engine.calibrationFeedback)

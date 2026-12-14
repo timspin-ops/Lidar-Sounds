@@ -55,6 +55,21 @@ final class ExpressionTracker: @unchecked Sendable {
         if calibration.maxMouth < calibration.neutralMouth + 0.15 {
             calibration.maxMouth = min(1.0, calibration.neutralMouth + 0.35)
         }
+        // Update per-control calibration ranges used by FaceCalibrationConfig.normalized(_:for:)
+        let zeroControls: [ExpressionControl] = [.smile, .frown, .mouth, .leftBrow, .rightBrow]
+        for control in zeroControls {
+            if let raw = latestRawValues[control] {
+                var range = calibration.ranges[control] ?? control.defaultRange
+                range.neutral = min(0.75, raw + 0.015)
+                if range.active < range.neutral + 0.18 {
+                    range.active = min(1.0, range.neutral + 0.45)
+                }
+                calibration.ranges[control] = range
+            }
+        }
+        // Zero head tilt ranges around neutralTilt
+        calibration.ranges[.headTiltLeft] = ExpressionCalibrationRange(neutral: 0.02, active: 0.45)
+        calibration.ranges[.headTiltRight] = ExpressionCalibrationRange(neutral: 0.02, active: 0.45)
         let updated = calibration
         lock.unlock()
         return updated
@@ -227,12 +242,13 @@ final class ExpressionTracker: @unchecked Sendable {
         let rawBrowR = cal.normalized(rawBrowRight, for: .rightBrow)
         let eyeL = cal.normalized(eyeOpenLeft, for: .leftEye)
         let eyeR = cal.normalized(eyeOpenRight, for: .rightEye)
+        let centeredTilt = max(-1.0, min(1.0, rawTilt - cal.neutralTilt))
         let rollTilt = max(
             -1.0,
             min(
                 1.0,
-                cal.normalized(max(0, rawTilt), for: .headTiltRight)
-                    - cal.normalized(max(0, -rawTilt), for: .headTiltLeft)
+                cal.normalized(max(0, centeredTilt), for: .headTiltRight)
+                    - cal.normalized(max(0, -centeredTilt), for: .headTiltLeft)
             )
         )
 
