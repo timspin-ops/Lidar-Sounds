@@ -624,6 +624,8 @@ final class ExternalOutputBridge: ObservableObject {
     private var lastDispatchTimestamp: TimeInterval = 0
     private var lastStompLeftID: UInt32 = 0
     private var lastStompRightID: UInt32 = 0
+    private var trainSweepTimer: Timer?
+    private var trainSweepStep: Int = 0
     private var rateWindowStart: TimeInterval = 0
     private var oscRateCounter: Int = 0
     private var midiRateCounter: Int = 0
@@ -711,6 +713,21 @@ final class ExternalOutputBridge: ObservableObject {
             rules[idx] = rule
         } else {
             rules.append(rule)
+        }
+    }
+
+    /// Replaces ALL rules for `source` with a single clean rule (prevents duplicate ghost rules
+    /// on old channels from overwriting live output or blocking Channel/Message edits).
+    func replaceRule(for source: TrackingSourceID, with rule: MIDIMappingRule) {
+        for existing in rules where existing.source == source {
+            releaseRuleState(id: existing.id)
+        }
+        rules.removeAll { $0.source == source }
+        if rule.enabled && rule.outputType != .disabled {
+            rules.append(rule)
+            liveRuleMessages[source] = "Ch\(rule.channel) \(rule.summaryLabel)"
+        } else {
+            liveRuleMessages.removeValue(forKey: source)
         }
     }
 
@@ -999,6 +1016,73 @@ final class ExternalOutputBridge: ObservableObject {
         }
     }
 
+    /// Continuous isolated MIDI Learn sweep: silences ALL other gestures indefinitely
+    /// and pulses ONLY `rule` every 0.28s until `stopTrainingSweep()` is called.
+    func startTrainingSweep(for rule: MIDIMappingRule) {
+        stopTrainingSweep()
+        guard rule.outputType != .disabled else { return }
+        isolatedPreviewRule = rule
+        learnMuteUntil = Date.distantFuture.timeIntervalSinceReferenceDate
+        activeLearnLabel = "TRAINING \(rule.summaryLabel) — ALL OTHERS MUTED (click Learn in synth, then tap TRAIN to stop)"
+        if !midiEnabled && !oscEnabled { midiEnabled = true }
+        ensureMIDISetup()
+        refreshDestinations()
+        if oscEnabled && oscConnection == nil { reconnectOSC() }
+
+        trainSweepStep = 0
+        let ch = UInt8(max(0, min(15, rule.channel - 1)))
+        let mpeCh = UInt8(max(1, min(15, rule.channel - 1)))
+        let num = UInt8(max(0, min(127, rule.midiNumber)))
+        let ccSweep: [UInt8] = [16, 48, 84, 120, 84, 48]
+        let bendSweep: [Float] = [0.5, 0.78, 0.95, 0.65, 0.25, 0.5]
+
+        func emitSingleStep() {
+            let step = trainSweepStep
+            trainSweepStep &+= 1
+            let bytes: [UInt8]
+            switch rule.outputType {
+            case .disabled: return
+            case .cc:
+                bytes = [0xB0 | ch, num, ccSweep[step % ccSweep.count]]
+            case .note:
+                let on = (step % 2 == 0)
+                bytes = [on ? (0x90 | ch) : (0x80 | ch), num, on ? 100 : 0]
+            case .pitchBend:
+                bytes = Self.pitchBendBytes(value: bendSweep[step % bendSweep.count], channel: ch)
+            case .channelPressure:
+                bytes = [0xD0 | ch, ccSweep[step % ccSweep.count]]
+            case .polyAftertouch:
+                bytes = [0xA0 | ch, num, ccSweep[step % ccSweep.count]]
+            case .mpePitch:
+                bytes = Self.pitchBendBytes(value: bendSweep[step % bendSweep.count], channel: mpeCh)
+            case .mpePressure:
+                bytes = [0xD0 | mpeCh, ccSweep[step % ccSweep.count]]
+            case .mpeTimbre:
+                bytes = [0xB0 | mpeCh, 74, ccSweep[step % ccSweep.count]]
+            case .programChange:
+                bytes = [0xC0 | ch, num]
+            }
+            if midiEnabled || midiDestinationCount > 0 { sendMIDIBatch([bytes]) }
+            if oscEnabled && oscFormat == .surgeXT { mirrorMIDIToSurgeOSC(bytes) }
+        }
+
+        emitSingleStep()
+        trainSweepTimer = Timer.scheduledTimer(withTimeInterval: 0.28, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isolatedPreviewRule?.id == rule.id else { return }
+                emitSingleStep()
+            }
+        }
+    }
+
+    func stopTrainingSweep() {
+        trainSweepTimer?.invalidate()
+        trainSweepTimer = nil
+        isolatedPreviewRule = nil
+        learnMuteUntil = 0
+        activeLearnLabel = ""
+    }
+
     /// Sends a 2.4-second isolated Learn sweep (mutes all other rules for 3.0s)
     /// so DAWs / Surge XT MIDI Learn cannot miss the exact Channel + CC/Note/Bend.
     func sendLearnPulse(for rule: MIDIMappingRule) {
@@ -1009,10 +1093,8 @@ final class ExternalOutputBridge: ObservableObject {
         let num = UInt8(max(0, min(127, rule.midiNumber)))
 
         if !midiEnabled && !oscEnabled { midiEnabled = true }
-        if midiEnabled {
-            ensureMIDISetup()
-            refreshDestinations()
-        }
+        ensureMIDISetup()
+        refreshDestinations()
         if oscEnabled && oscConnection == nil {
             reconnectOSC()
         }
@@ -1021,7 +1103,7 @@ final class ExternalOutputBridge: ObservableObject {
         let bendSteps: [Float] = [0.5, 0.72, 0.95, 0.72, 0.5, 0.25, 0.5]
 
         func emitNow(_ bytes: [UInt8]) {
-            if midiEnabled { sendMIDIBatch([bytes]) }
+            if midiEnabled || midiDestinationCount > 0 { sendMIDIBatch([bytes]) }
             if oscEnabled && oscFormat == .surgeXT {
                 mirrorMIDIToSurgeOSC(bytes)
             }

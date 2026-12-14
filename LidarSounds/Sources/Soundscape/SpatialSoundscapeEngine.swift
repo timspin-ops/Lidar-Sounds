@@ -1294,9 +1294,9 @@ enum SoundscapeMappingBuilder {
             gestureKeyShift = mod.keyShiftSemitones
             gestureEngineOverride = mod.engineOverride
 
-            // Mirror dramatic cutoff/gain modulation onto Voice 0 pad so opening mouth sweeps the full sound
-            v0.cutoffHz = max(180.0, min(8400.0, mod.cutoffHz * 0.82))
-            v0.resonance = mod.resonance
+            // Direct, unmistakable Cutoff & Resonance sweep from Face/Hand gestures (never crushed by arp default)
+            v0.cutoffHz = max(140.0, min(6200.0, mod.cutoffHz))
+            v0.resonance = max(0.06, min(0.72, mod.resonance))
             if abs(mod.pitchBias) > 0.05 || mod.keyShiftSemitones != 0 {
                 v0.frequencyHz = MusicalPitchMapper.mapFrequency(
                     padFreq * powf(2.0, mod.pitchBias * 0.75),
@@ -1322,10 +1322,11 @@ enum SoundscapeMappingBuilder {
             v0.frequencyHz = voice0Arp.frequencyHz
             v0.gain = min(0.65, max(0, mod.gain * 0.58 * voice0Config.volume)) * voice0Arp.gainScale
             if let arpCut = voice0Arp.cutoffHz {
-                v0.cutoffHz = max(arpCut, v0.cutoffHz * 0.45 + arpCut * 0.55)
+                // Blend user gesture cutoff on top so Mouth/Frown Cutoff sweep is always dramatic
+                v0.cutoffHz = max(140.0, min(6200.0, v0.cutoffHz * 0.72 + arpCut * 0.28))
             }
             if let arpRes = voice0Arp.resonance {
-                v0.resonance = max(v0.resonance, arpRes)
+                v0.resonance = max(v0.resonance, arpRes * 0.65)
             }
             if let arpGlide = voice0Arp.glideRate {
                 v0.pitchGlideRate = arpGlide
@@ -1967,16 +1968,16 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             voices[3].engine = .bell
             rack.reverb = AudioEffectSlot(enabled: true, amount: 0.78, motionMod: 0.20)
             rack.echo = AudioEffectSlot(enabled: true, amount: 0.62, motionMod: 0.16)
-            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.34, motionMod: 0.12)
-            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.12, motionMod: 0.10)
-            arpeggiator.enabled = true
+            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.28, motionMod: 0.10)
+            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.0, motionMod: 0.0)
+            arpeggiator.enabled = false
             arpeggiator.pattern = .upDown
             arpeggiator.bpm = 104
             arpeggiator.filterCutoffHz = 420
-            arpeggiator.filterResonance = 0.24
+            arpeggiator.filterResonance = 0.20
             arpeggiator.interplayEnabled = false
         case .space:
-            channelEngines = [.ambientPad, .choir, .granularSynth, .drone]
+            channelEngines = [.ambientPad, .choir, .bell, .fmSynth]
             selectedEngine = .ambientPad
             voices[0].engine = .ambientPad
             voices[0].enabled = true
@@ -1984,19 +1985,18 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             voices[1].engine = .choir
             voices[1].enabled = true
             voices[1].octaveOffset = -1
-            voices[2].engine = .granularSynth
-            voices[2].enabled = true
-            voices[3].engine = .drone
-            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.88, motionMod: 0.22)
-            rack.echo = AudioEffectSlot(enabled: true, amount: 0.76, motionMod: 0.20)
-            rack.delay = AudioEffectSlot(enabled: true, amount: 0.24, motionMod: 0.12)
-            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.44, motionMod: 0.14)
-            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.10, motionMod: 0.10)
-            arpeggiator.enabled = true
+            voices[2].engine = .bell
+            voices[2].enabled = false
+            voices[3].engine = .fmSynth
+            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.88, motionMod: 0.18)
+            rack.echo = AudioEffectSlot(enabled: true, amount: 0.74, motionMod: 0.16)
+            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.30, motionMod: 0.10)
+            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.0, motionMod: 0.0)
+            arpeggiator.enabled = false
             arpeggiator.pattern = .spaceCascade
             arpeggiator.bpm = 96
             arpeggiator.filterCutoffHz = 380
-            arpeggiator.filterResonance = 0.20
+            arpeggiator.filterResonance = 0.18
             arpeggiator.interplayEnabled = false
         case .glass:
             channelEngines = [.fmSynth, .bell, .ambientPad, .choir]
@@ -2010,48 +2010,43 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             voices[2].engine = .ambientPad
             voices[2].enabled = true
             voices[3].engine = .choir
-            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.78, motionMod: 0.20)
-            rack.echo = AudioEffectSlot(enabled: true, amount: 0.66, motionMod: 0.16)
-            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.36, motionMod: 0.12)
-            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.10, motionMod: 0.10)
-            arpeggiator.enabled = true
+            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.78, motionMod: 0.18)
+            rack.echo = AudioEffectSlot(enabled: true, amount: 0.66, motionMod: 0.15)
+            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.28, motionMod: 0.10)
+            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.0, motionMod: 0.0)
+            arpeggiator.enabled = false
             arpeggiator.pattern = .shimmer
             arpeggiator.bpm = 112
             arpeggiator.filterCutoffHz = 520
-            arpeggiator.filterResonance = 0.22
+            arpeggiator.filterResonance = 0.20
             arpeggiator.interplayEnabled = false
         case .pulse:
-            // Lush EDM Trance Showcase
-            channelEngines = [.drone, .analogSynth, .ambientPad, .bell]
+            // Smooth Lush Trance Showcase (zero chainsaw/distortion)
+            channelEngines = [.analogSynth, .ambientPad, .bell, .fmSynth]
             selectedEngine = .analogSynth
-            voices[0].engine = .drone
+            voices[0].engine = .analogSynth
             voices[0].enabled = true
             voices[0].octaveOffset = -1
-            voices[1].engine = .analogSynth
+            voices[1].engine = .ambientPad
             voices[1].enabled = true
             voices[1].octaveOffset = -1
-            voices[2].engine = .ambientPad
+            voices[2].engine = .bell
             voices[2].enabled = true
-            voices[3].engine = .bell
-            voices[0].arpeggiatorEnabled = true
-            voices[1].arpeggiatorEnabled = true
-            voices[2].arpeggiatorEnabled = true
-            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.72, motionMod: 0.20)
-            rack.echo = AudioEffectSlot(enabled: true, amount: 0.64, motionMod: 0.18)
-            rack.delay = AudioEffectSlot(enabled: true, amount: 0.22, motionMod: 0.10)
-            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.30, motionMod: 0.10)
-            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.14, motionMod: 0.10)
-            rack.autoPan = AudioEffectSlot(enabled: true, amount: 0.16, motionMod: 0.10)
+            voices[3].engine = .fmSynth
+            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.74, motionMod: 0.18)
+            rack.echo = AudioEffectSlot(enabled: true, amount: 0.64, motionMod: 0.16)
+            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.24, motionMod: 0.10)
+            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.0, motionMod: 0.0)
             arpeggiator.enabled = true
             arpeggiator.interplayEnabled = true
             arpeggiator.pattern = .tranceGate
-            arpeggiator.bpm = 130
-            arpeggiator.filterCutoffHz = 460
-            arpeggiator.filterResonance = 0.28
+            arpeggiator.bpm = 124
+            arpeggiator.filterCutoffHz = 480
+            arpeggiator.filterResonance = 0.24
             arpeggiator.octaveSpan = 1
             arpeggiator.evolveAmount = 0.0
         case .acid:
-            // Deep 303 Acid Groove with Resonant Filter Sweep
+            // Deep Smooth Sub-Bass Groove (zero gritty distortion)
             channelEngines = [.drone, .analogSynth, .fmSynth, .bell]
             selectedEngine = .drone
             voices[0].engine = .drone
@@ -2063,19 +2058,19 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             voices[2].engine = .fmSynth
             voices[2].enabled = false
             voices[3].engine = .bell
-            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.68, motionMod: 0.18)
-            rack.echo = AudioEffectSlot(enabled: true, amount: 0.66, motionMod: 0.18)
-            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.24, motionMod: 0.10)
-            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.14, motionMod: 0.10)
+            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.68, motionMod: 0.16)
+            rack.echo = AudioEffectSlot(enabled: true, amount: 0.64, motionMod: 0.16)
+            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.22, motionMod: 0.10)
+            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.0, motionMod: 0.0)
             arpeggiator.enabled = true
             arpeggiator.pattern = .acid303
-            arpeggiator.bpm = 128
-            arpeggiator.filterCutoffHz = 360
-            arpeggiator.filterResonance = 0.44
-            arpeggiator.acidSlideEnabled = true
+            arpeggiator.bpm = 122
+            arpeggiator.filterCutoffHz = 420
+            arpeggiator.filterResonance = 0.34
+            arpeggiator.acidSlideEnabled = false
             arpeggiator.interplayEnabled = false
         case .dream:
-            // Hypnotic Polyrhythmic Chillout Pad + Rhodes + Choir
+            // Pure Lush Chillout Pad + Soft Rhodes + Smooth Choir (zero arpeggiator/distortion)
             channelEngines = [.ambientPad, .fmSynth, .choir, .bell]
             selectedEngine = .ambientPad
             voices[0].engine = .ambientPad
@@ -2088,15 +2083,15 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             voices[2].enabled = true
             voices[2].octaveOffset = -1
             voices[3].engine = .bell
-            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.86, motionMod: 0.22)
-            rack.echo = AudioEffectSlot(enabled: true, amount: 0.74, motionMod: 0.20)
-            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.42, motionMod: 0.14)
-            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.10, motionMod: 0.10)
-            arpeggiator.enabled = true
+            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.86, motionMod: 0.18)
+            rack.echo = AudioEffectSlot(enabled: true, amount: 0.72, motionMod: 0.16)
+            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.28, motionMod: 0.10)
+            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.0, motionMod: 0.0)
+            arpeggiator.enabled = false
             arpeggiator.pattern = .polyrhythm
-            arpeggiator.bpm = 108
-            arpeggiator.filterCutoffHz = 400
-            arpeggiator.filterResonance = 0.22
+            arpeggiator.bpm = 104
+            arpeggiator.filterCutoffHz = 420
+            arpeggiator.filterResonance = 0.18
             arpeggiator.interplayEnabled = false
         }
         var channels = handChannels

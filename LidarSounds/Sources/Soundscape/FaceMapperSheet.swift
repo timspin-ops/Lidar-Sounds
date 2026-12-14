@@ -969,7 +969,8 @@ private struct GestureDetailMapperView: View {
             syncLiveSolo()
         }
         .onDisappear {
-            output.isolatedPreviewRule = nil
+            trainingSource = nil
+            output.stopTrainingSweep()
         }
     }
 
@@ -1526,7 +1527,7 @@ private struct MIDIRowTableSection: View {
                 if trainingSource != nil {
                     Button("EXIT TRAIN") {
                         trainingSource = nil
-                        output.isolatedPreviewRule = nil
+                        output.stopTrainingSweep()
                     }
                     .font(.system(size: 9, weight: .black, design: .monospaced))
                     .padding(.horizontal, 8)
@@ -1586,7 +1587,7 @@ private struct MIDIRowTableSection: View {
         .sheet(isPresented: $showAddControlSheet) {
             MIDIAddControlSheet(
                 onAdd: { newRule in
-                    output.updateRule(newRule)
+                    output.replaceRule(for: newRule.source, with: newRule)
                     showAddControlSheet = false
                 }
             )
@@ -1603,7 +1604,7 @@ private struct MIDIRowTableSection: View {
                 source: src,
                 currentRule: ruleFor(src),
                 onApply: { updated in
-                    output.updateRule(updated)
+                    output.replaceRule(for: src, with: updated)
                     if trainingSource == src {
                         output.isolatedPreviewRule = updated.enabled && updated.outputType != .disabled ? updated : nil
                     }
@@ -1620,7 +1621,12 @@ private struct MIDIRowTableSection: View {
                 onSelect: { ch in
                     var r = ruleFor(src)
                     r.channel = ch
-                    output.updateRule(r)
+                    if !r.enabled && r.outputType == .disabled {
+                        r.enabled = true
+                        r.outputType = .cc
+                        r.midiNumber = src.defaultMIDINumber
+                    }
+                    output.replaceRule(for: src, with: r)
                     if trainingSource == src {
                         output.isolatedPreviewRule = r
                     }
@@ -1631,7 +1637,8 @@ private struct MIDIRowTableSection: View {
             .presentationDragIndicator(.visible)
         }
         .onDisappear {
-            output.isolatedPreviewRule = nil
+            trainingSource = nil
+            output.stopTrainingSweep()
         }
     }
 
@@ -1657,17 +1664,17 @@ private struct MIDIRowTableSection: View {
             expr: engine.expressionState,
             latest: output.latestTrackingValues
         )
-        let liveMsg = isActive ? (output.liveRuleMessages[src] ?? compactShortRule(rule)) : "OFF"
+        let liveMsg = isActive ? (output.liveRuleMessages[src] ?? "Ch\(rule.channel) \(compactShortRule(rule))") : "OFF"
         let maxCap = max(Float(0.05), min(Float(1.0), rule.maxValue))
 
-        return VStack(spacing: 6) {
-            HStack(spacing: 6) {
+        // Strictly ONE single horizontal row per gesture — no wrapping, no cut-off labels
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
                 Text(src.displayName)
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .foregroundStyle(isActive ? .white : .white.opacity(0.65))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(width: 92, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 108, alignment: .leading)
 
                 // Live gesture meter + draggable MAX output cap slider directly on the bar
                 GeometryReader { g in
@@ -1681,7 +1688,6 @@ private struct MIDIRowTableSection: View {
                         Capsule()
                             .fill(isTraining ? Color.yellow.opacity(0.85) : (isActive ? Color.cyan.opacity(0.75) : Color.white.opacity(0.28)))
                             .frame(width: min(liveW, capX), height: 10)
-                        // Draggable max-cap marker
                         RoundedRectangle(cornerRadius: 2)
                             .fill(Color.mint)
                             .frame(width: 6, height: 16)
@@ -1700,48 +1706,46 @@ private struct MIDIRowTableSection: View {
                                     updated.outputType = .cc
                                     updated.midiNumber = src.defaultMIDINumber
                                 }
-                                output.updateRule(updated)
+                                output.replaceRule(for: src, with: updated)
                                 if trainingSource == src {
                                     output.isolatedPreviewRule = updated
                                 }
                             }
                     )
                 }
-                .frame(height: 22)
+                .frame(width: 96, height: 22)
 
                 Text("\(Int((maxCap * 100).rounded()))%")
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .foregroundStyle(.mint)
-                    .frame(width: 30, alignment: .trailing)
-            }
+                    .frame(width: 28, alignment: .trailing)
 
-            HStack(spacing: 5) {
                 Button {
                     messageSheetSource = src
                 } label: {
                     HStack(spacing: 3) {
                         Text(compactShortRule(rule))
-                            .font(.system(size: 9, weight: .black, design: .monospaced))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                            .font(.system(size: 10, weight: .black, design: .monospaced))
+                            .fixedSize(horizontal: true, vertical: false)
                         Image(systemName: "chevron.down")
                             .font(.system(size: 7, weight: .bold))
                     }
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(isActive ? Color.cyan.opacity(0.22) : Color.white.opacity(0.08), in: Capsule())
-                    .foregroundStyle(isActive ? .cyan : .white.opacity(0.65))
+                    .foregroundStyle(isActive ? .cyan : .white.opacity(0.70))
                 }
                 .buttonStyle(.plain)
 
                 Button {
                     channelSheetSource = src
                 } label: {
-                    Text("Ch\(rule.channel)")
-                        .font(.system(size: 9, weight: .black, design: .monospaced))
-                        .padding(.horizontal, 7)
+                    Text("Ch \(rule.channel)")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.10), in: Capsule())
+                        .background(Color.white.opacity(0.12), in: Capsule())
                         .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
@@ -1750,28 +1754,27 @@ private struct MIDIRowTableSection: View {
                     toggleTrain(for: src, rule: rule)
                 } label: {
                     Text(isTraining ? "TRAIN ●" : "TRAIN")
-                        .font(.system(size: 9, weight: .black, design: .monospaced))
-                        .padding(.horizontal, 8)
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 9)
                         .padding(.vertical, 5)
                         .background(isTraining ? Color.yellow : Color.mint.opacity(0.20), in: Capsule())
                         .foregroundStyle(isTraining ? .black : .mint)
                 }
                 .buttonStyle(.plain)
 
-                Spacer(minLength: 2)
-
                 Text(liveMsg)
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(isTraining ? .yellow : (isActive ? .mint : .white.opacity(0.4)))
+                    .padding(.trailing, 4)
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.vertical, 7)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 11)
                 .stroke(isTraining ? Color.yellow.opacity(0.85) : (isActive ? Color.cyan.opacity(0.28) : Color.white.opacity(0.10)), lineWidth: isTraining ? 1.5 : 0.8)
         )
     }
@@ -1813,55 +1816,102 @@ private struct MIDIRowTableSection: View {
         )
         let capped = max(Float(0), min(Float(1), liveNorm * rule.maxValue))
         let isTraining = trainingSource == rule.source
-        let liveMsg = output.liveRuleMessages[rule.source] ?? compactShortRule(rule)
-        let ringColor: Color = isTraining ? .yellow : .cyan
+        let ledColor: Color = isTraining ? .yellow : (rule.enabled ? .mint : .white.opacity(0.25))
+        let angleDeg = -135.0 + Double(capped) * 270.0
 
-        return VStack(spacing: 7) {
-            Text(compactShortRule(rule).uppercased())
-                .font(.system(size: 10, weight: .black, design: .monospaced))
-                .foregroundStyle(ringColor)
-                .lineLimit(1)
+        return VStack(spacing: 8) {
+            // Hardware panel label + status LED
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(ledColor)
+                    .frame(width: 6, height: 6)
+                    .shadow(color: ledColor.opacity(0.8), radius: 3)
+                Text(compactShortRule(rule).uppercased())
+                    .font(.system(size: 9, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Text("CH\(rule.channel)")
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.cyan)
+            }
 
+            // Hardware rotary knob with metallic cap & rotating pointer needle
             ZStack {
                 Circle()
-                    .trim(from: 0.15, to: 0.85)
-                    .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .trim(from: 0.125, to: 0.875)
+                    .stroke(Color.white.opacity(0.14), style: StrokeStyle(lineWidth: 4, lineCap: .butt, dash: [2, 3]))
                     .rotationEffect(.degrees(90))
+                    .frame(width: 74, height: 74)
                 Circle()
-                    .trim(from: 0.15, to: 0.15 + 0.70 * CGFloat(capped))
-                    .stroke(ringColor, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .trim(from: 0.125, to: 0.125 + 0.75 * CGFloat(capped))
+                    .stroke(isTraining ? Color.yellow : Color.cyan, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .rotationEffect(.degrees(90))
-                VStack(spacing: 1) {
-                    Text("\(Int((capped * 127).rounded()))")
-                        .font(.system(size: 16, weight: .black, design: .monospaced))
-                        .foregroundStyle(.white)
-                    Text("Ch\(rule.channel)")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.6))
-                }
+                    .frame(width: 74, height: 74)
+
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(white: 0.24), Color(white: 0.10)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 54, height: 54)
+                    .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.75), radius: 4, y: 2)
+
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(isTraining ? Color.yellow : Color.cyan)
+                    .frame(width: 3, height: 18)
+                    .offset(y: -14)
+                    .rotationEffect(.degrees(angleDeg))
             }
-            .frame(width: 76, height: 76)
+            .frame(width: 78, height: 78)
 
-            Text(rule.source.displayName)
-                .font(.system(size: 10, weight: .bold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.82))
-                .lineLimit(1)
+            // OLED digital readout strip
+            HStack {
+                Text(rule.source.displayName)
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                Text(String(format: "%03d", Int((capped * 127).rounded())))
+                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                    .foregroundStyle(.mint)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.mint.opacity(0.28), lineWidth: 0.7))
 
-            Text(liveMsg)
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundStyle(.mint)
-                .lineLimit(1)
+            // Hardware tactile push-buttons (ON/MUTE, LEARN, DEL)
+            HStack(spacing: 5) {
+                Button {
+                    var updated = rule
+                    updated.enabled.toggle()
+                    output.replaceRule(for: rule.source, with: updated)
+                } label: {
+                    Text(rule.enabled ? "ON" : "MUTE")
+                        .font(.system(size: 8, weight: .black, design: .monospaced))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(rule.enabled ? Color.mint.opacity(0.24) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(rule.enabled ? Color.mint : Color.white.opacity(0.18), lineWidth: 0.9))
+                        .foregroundStyle(rule.enabled ? .mint : .white.opacity(0.5))
+                }
+                .buttonStyle(.plain)
 
-            HStack(spacing: 6) {
                 Button {
                     toggleTrain(for: rule.source, rule: rule)
                 } label: {
-                    Text(isTraining ? "TRAIN ●" : "TRAIN")
+                    Text(isTraining ? "LEARN ●" : "LEARN")
                         .font(.system(size: 8, weight: .black, design: .monospaced))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(isTraining ? Color.yellow : Color.mint.opacity(0.20), in: Capsule())
-                        .foregroundStyle(isTraining ? .black : .mint)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(isTraining ? Color.yellow : Color.cyan.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(isTraining ? Color.yellow : Color.cyan.opacity(0.45), lineWidth: 0.9))
+                        .foregroundStyle(isTraining ? .black : .cyan)
                 }
                 .buttonStyle(.plain)
 
@@ -1872,26 +1922,37 @@ private struct MIDIRowTableSection: View {
                     }
                     output.deleteRule(id: rule.id)
                 } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.red.opacity(0.85))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .black))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 6)
+                        .background(Color.red.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.red.opacity(0.35), lineWidth: 0.8))
+                        .foregroundStyle(.red)
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.08, green: 0.09, blue: 0.12), Color(red: 0.04, green: 0.045, blue: 0.06)],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: RoundedRectangle(cornerRadius: 10)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(isTraining ? Color.yellow : Color.cyan.opacity(0.28), lineWidth: isTraining ? 1.6 : 0.9)
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(isTraining ? Color.yellow : Color.white.opacity(0.16), lineWidth: isTraining ? 1.5 : 1.0)
         )
     }
 
     private func toggleTrain(for src: TrackingSourceID, rule: MIDIMappingRule) {
         if trainingSource == src {
             trainingSource = nil
-            output.isolatedPreviewRule = nil
+            output.stopTrainingSweep()
             return
         }
         var activeRule = rule
@@ -1899,11 +1960,10 @@ private struct MIDIRowTableSection: View {
             activeRule.enabled = true
             activeRule.outputType = .cc
             activeRule.midiNumber = src.defaultMIDINumber
-            output.updateRule(activeRule)
+            output.replaceRule(for: src, with: activeRule)
         }
         trainingSource = src
-        output.isolatedPreviewRule = activeRule
-        output.sendLearnPulse(for: activeRule)
+        output.startTrainingSweep(for: activeRule)
     }
 
     private func compactShortRule(_ r: MIDIMappingRule) -> String {
@@ -1911,18 +1971,18 @@ private struct MIDIRowTableSection: View {
         switch r.outputType {
         case .cc:
             if let name = ExternalOutputBridge.friendlyCCName(r.midiNumber) {
-                return "CC\(r.midiNumber) \(name.prefix(6))"
+                return "CC\(r.midiNumber) \(name)"
             }
             return "CC \(r.midiNumber)"
         case .note:
-            return r.noteContinuous ? "Notes" : ExternalOutputBridge.midiNoteName(r.midiNumber)
-        case .pitchBend: return "PitchBend"
-        case .channelPressure: return "ChPress"
-        case .polyAftertouch: return "PolyAT"
+            return r.noteContinuous ? "Play Notes" : "Trigger Note \(ExternalOutputBridge.midiNoteName(r.midiNumber))"
+        case .pitchBend: return "Pitch Bend"
+        case .channelPressure: return "Channel Pressure"
+        case .polyAftertouch: return "Poly Aftertouch"
         case .mpePitch: return "MPE Pitch"
-        case .mpePressure: return "MPE Press"
+        case .mpePressure: return "MPE Pressure"
         case .mpeTimbre: return "MPE CC74"
-        case .programChange: return "Prog \(r.midiNumber)"
+        case .programChange: return "Program \(r.midiNumber)"
         case .disabled: return "Off"
         }
     }
@@ -2195,15 +2255,21 @@ private struct MIDISetupsSheet: View {
                         .padding(10)
                         .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
                     Button("SAVE") {
-                        output.saveSetup(named: setupName)
-                        setupName = ""
+                        let clean = setupName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let finalName = clean.isEmpty ? "Setup \(output.savedSetups.count + 1)" : clean
+                        output.saveSetup(named: finalName)
+                        setupName = "Setup \(output.savedSetups.count + 1)"
                     }
                     .font(.system(size: 11, weight: .black, design: .monospaced))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .background(Color.cyan, in: Capsule())
                     .foregroundStyle(.black)
-                    .disabled(setupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .onAppear {
+                    if setupName.isEmpty {
+                        setupName = "Setup \(output.savedSetups.count + 1)"
+                    }
                 }
 
                 if output.savedSetups.isEmpty {
