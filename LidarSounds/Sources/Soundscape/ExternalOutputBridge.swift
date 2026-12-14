@@ -182,6 +182,36 @@ enum TrackingSourceID: String, CaseIterable, Codable, Identifiable, Hashable, Se
     static var handAndDepthControls: [TrackingSourceID] {
         allCases.filter { !$0.isFaceControl }
     }
+
+    /// Unique default CC number per gesture so newly mapped controls never collide on CC 74.
+    var defaultMIDINumber: Int {
+        switch self {
+        case .mouthOpen: return 74       // Filter Cutoff
+        case .jawOpen: return 75
+        case .eyebrowRaise: return 71    // Resonance
+        case .eyebrowRaiseLeft: return 20
+        case .eyebrowRaiseRight: return 21
+        case .smile: return 11           // Expression
+        case .frown: return 1            // Mod Wheel
+        case .eyeOpenLeft: return 22
+        case .eyeOpenRight: return 23
+        case .blinkLeft: return 24
+        case .blinkRight: return 25
+        case .noseWrinkle: return 26
+        case .cheekRaise: return 27
+        case .headYaw: return 10         // Pan
+        case .headPitch: return 48       // Base Note C3
+        case .headRoll: return 28
+        case .handDistance: return 7     // Volume
+        case .handHeight: return 16
+        case .leftHandHeight: return 17
+        case .rightHandHeight: return 18
+        case .handFingers: return 19
+        case .handSize: return 29
+        case .twoHandSpread: return 91   // Reverb
+        case .lidarMotion: return 94     // Echo / Delay
+        }
+    }
 }
 
 enum MIDIOutputType: String, CaseIterable, Codable, Identifiable, Hashable, Sendable {

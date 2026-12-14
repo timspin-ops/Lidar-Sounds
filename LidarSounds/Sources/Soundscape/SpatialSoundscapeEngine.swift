@@ -2854,7 +2854,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
 
         let isFrontFace = (cfg.useFrontTrueDepthGlobal && !cfg.isUpsideDown) && bridge.isTrueDepthSupportedFlag
 
-        if isFrontFace || cfg.mode == .theremin || cfg.mode == .dualHandTheremin {
+        if isFrontFace || cfg.mode == .expression || cfg.mode == .theremin || cfg.mode == .dualHandTheremin {
             bridge.handTracker.submitFrame(
                 pixelBuffer: frame.capturedImage,
                 depthBuffer: depthData?.depthMap,
@@ -2869,7 +2869,8 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
                 holdWhenLost: cfg.holdHandWhenLost,
                 smoothingRetention: cfg.trackingSmoothing
             )
-        } else if cfg.mode == .expression && !isFrontFace {
+        }
+        if cfg.mode == .expression && !isFrontFace {
             bridge.expressionTracker.submitRearPersonFrame(
                 pixelBuffer: frame.capturedImage,
                 depthBuffer: depthData?.depthMap,

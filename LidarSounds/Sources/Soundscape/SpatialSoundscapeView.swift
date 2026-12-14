@@ -365,8 +365,14 @@ struct SpatialSoundscapeView: View {
                 switch engine.mode {
                 case .motionSonification:
                     drawMotionVectorOverlay(context: &context, size: size, motion: motion)
+                    if engine.handSnapshot.handCount > 0 {
+                        drawThereminReticles(context: &context, size: size, hands: engine.handSnapshot)
+                    }
                 case .multiLayer:
                     drawMultiLayerZones(context: &context, size: size, motion: motion)
+                    if engine.handSnapshot.handCount > 0 {
+                        drawThereminReticles(context: &context, size: size, hands: engine.handSnapshot)
+                    }
                 case .theremin, .dualHandTheremin:
                     drawThereminReticles(context: &context, size: size, hands: engine.handSnapshot)
                 case .environmentalOrchestra:
@@ -1201,11 +1207,23 @@ struct SpatialSoundscapeView: View {
                 .frame(width: 8, height: 8)
                 .shadow(color: statusColor.opacity(0.75), radius: 5)
             VStack(alignment: .leading, spacing: 2) {
-                Text(statusTitle)
-                    .font(.system(size: 12, weight: .black, design: .monospaced))
-                    .foregroundStyle(statusColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                HStack(spacing: 6) {
+                    Text(statusTitle)
+                        .font(.system(size: 12, weight: .black, design: .monospaced))
+                        .foregroundStyle(statusColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    let handCount = engine.handSnapshot.handCount
+                    Text(handCount == 0 ? "0 HANDS" : (handCount == 1 ? "1 HAND" : "\(handCount) HANDS"))
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            handCount >= 2 ? Color.mint.opacity(0.24) : (handCount == 1 ? Color.cyan.opacity(0.22) : Color.white.opacity(0.08)),
+                            in: Capsule()
+                        )
+                        .foregroundStyle(handCount >= 2 ? .mint : (handCount == 1 ? .cyan : .white.opacity(0.5)))
+                }
                 Text(engine.trackingDiagnostic ?? modeHintText)
                     .font(.system(size: 11, weight: engine.trackingDiagnostic == nil ? .medium : .bold, design: .monospaced))
                     .foregroundStyle(engine.trackingDiagnostic == nil ? .white.opacity(0.72) : .orange)

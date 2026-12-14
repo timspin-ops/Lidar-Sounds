@@ -38,7 +38,7 @@ struct FaceMapperSheet: View {
             case .eyes: return [.eyeOpenLeft, .blinkLeft, .eyeOpenRight, .blinkRight]
             case .nose: return [.noseWrinkle]
             case .cheeks: return [.smile, .frown, .cheekRaise]
-            case .mouth: return [.mouthOpen, .smile, .frown, .jawOpen]
+            case .mouth: return [.mouthOpen, .smile, .frown]
             }
         }
 
@@ -782,7 +782,13 @@ private struct GestureDetailMapperView: View {
         if let existing = output.rules.first(where: { $0.source == source }) {
             _rule = State(initialValue: existing)
         } else {
-            _rule = State(initialValue: MIDIMappingRule(source: source, outputType: .cc, channel: 1, midiNumber: 74))
+            _rule = State(initialValue: MIDIMappingRule(
+                enabled: false,
+                source: source,
+                outputType: .cc,
+                channel: 1,
+                midiNumber: source.defaultMIDINumber
+            ))
         }
     }
 
