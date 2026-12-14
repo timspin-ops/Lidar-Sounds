@@ -1581,7 +1581,7 @@ struct SpatialSoundscapeView: View {
                 }
             }
 
-            HStack(spacing: 6) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                 ForEach(SynthVibe.allCases) { vibe in
                     let active = engine.selectedVibe == vibe
                     Button {
@@ -1589,12 +1589,25 @@ struct SpatialSoundscapeView: View {
                     } label: {
                         Text(vibe.rawValue)
                             .font(.system(size: 10, weight: .black, design: .monospaced))
+                            .lineLimit(1)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                             .foregroundStyle(active ? .black : .white)
                             .background(active ? Color.cyan : Color.white.opacity(0.09), in: Capsule())
                     }
                 }
+            }
+
+            HStack(spacing: 8) {
+                Text("RESPONSE")
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.65))
+                Picker("Sensor Response", selection: $engine.sensorResponseRate) {
+                    ForEach(SensorResponseRate.allCases) { rate in
+                        Text(rate.rawValue).tag(rate)
+                    }
+                }
+                .pickerStyle(.segmented)
             }
 
             HStack(spacing: 7) {

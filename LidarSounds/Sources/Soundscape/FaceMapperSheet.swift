@@ -73,34 +73,40 @@ struct FaceMapperSheet: View {
     @State private var selectedRegion: FaceRegion = .mouth
     @State private var showHandDepthRules = false
 
+    /// Strictly separates Built-In Synth mapping from External MIDI / Diagnostics.
+    let isSynthOnly: Bool
+
     init(engine: SpatialSoundscapeEngine, output: ExternalOutputBridge, initialTab: Tab = .synth) {
         _engine = ObservedObject(wrappedValue: engine)
         _output = ObservedObject(wrappedValue: output)
         _selectedTab = State(initialValue: initialTab)
+        self.isSynthOnly = (initialTab == .synth)
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 10) {
-                Picker("Mapper Tab", selection: $selectedTab) {
-                    ForEach(Tab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
+                if !isSynthOnly {
+                    Picker("Mapper Tab", selection: $selectedTab) {
+                        Text(Tab.midi.rawValue).tag(Tab.midi)
+                        Text(Tab.diagnostics.rawValue).tag(Tab.diagnostics)
                     }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 12) {
                         statusHeader
+                        blankFaceCalibrationBar
 
-                        if selectedTab == .diagnostics {
+                        if !isSynthOnly && selectedTab == .diagnostics {
                             diagnosticsTab
                         } else {
                             interactiveFaceCard
                             branchingOptionsCard
-                            if selectedTab == .midi {
+                            if !isSynthOnly && selectedTab == .midi {
                                 handDepthMidiSection
                             }
                         }
@@ -109,7 +115,7 @@ struct FaceMapperSheet: View {
                 }
             }
             .background(Color(red: 0.02, green: 0.025, blue: 0.055))
-            .navigationTitle("Face & MIDI Mapper")
+            .navigationTitle(isSynthOnly ? "Synth Face Mapper" : "MIDI & OSC Mapper")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -159,6 +165,39 @@ struct FaceMapperSheet: View {
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
     }
 
+    private var blankFaceCalibrationBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    engine.calibrateFaceNeutral()
+                } label: {
+                    Label("CALIBRATE BLANK FACE", systemImage: "face.smiling")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.cyan)
+                .disabled(!engine.expressionState.faceTracked)
+
+                Picker("Response", selection: $engine.sensorResponseRate) {
+                    ForEach(SensorResponseRate.allCases) { rate in
+                        Text(rate.rawValue).tag(rate)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 138)
+            }
+            if !engine.calibrationFeedback.isEmpty {
+                Text(engine.calibrationFeedback)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.mint)
+            }
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 11))
+    }
+
     // MARK: - Stylized Interactive Neon Face Outline
 
     private var interactiveFaceCard: some View {
@@ -177,7 +216,7 @@ struct FaceMapperSheet: View {
                 let size = geo.size
                 ZStack {
                     faceOutlineCanvas
-                    ForEach(FaceRegion.allCases) { region in
+                    ForEach(visibleRegions) { region in
                         hotspotButton(for: region, in: size)
                     }
                 }
@@ -373,10 +412,24 @@ struct FaceMapperSheet: View {
         }
     }
 
+    private var visibleRegions: [FaceRegion] {
+        if isSynthOnly {
+            return [.head, .brows, .eyes, .cheeks, .mouth]
+        }
+        return FaceRegion.allCases
+    }
+
+    private func controlsForRegion(_ region: FaceRegion) -> [TrackingSourceID] {
+        if isSynthOnly {
+            return region.availableControls.filter { Self.expressionControl(for: $0) != nil }
+        }
+        return region.availableControls
+    }
+
     // MARK: - Branching Gesture Options (Tap Any Branch -> Dedicated Mapping & Calibration Screen)
 
     private var branchingOptionsCard: some View {
-        let controls = selectedRegion.availableControls
+        let controls = controlsForRegion(selectedRegion)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("2. CHOOSE \(selectedRegion.rawValue.uppercased()) GESTURE")

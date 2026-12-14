@@ -315,8 +315,42 @@ enum SynthVibe: String, CaseIterable, Identifiable, Sendable {
     case space = "Space"
     case glass = "Glass"
     case pulse = "Pulse"
+    case acid = "Acid"
+    case dream = "Dream"
 
     var id: String { rawValue }
+}
+
+enum SensorResponseRate: String, CaseIterable, Identifiable, Sendable {
+    case slow = "Slow"
+    case medium = "Med"
+    case fast = "Fast"
+
+    var id: String { rawValue }
+
+    var handScanInterval: TimeInterval {
+        switch self {
+        case .slow: return 0.085
+        case .medium: return 0.055
+        case .fast: return 0.033
+        }
+    }
+
+    var smoothingRetention: Float {
+        switch self {
+        case .slow: return 0.78
+        case .medium: return 0.68
+        case .fast: return 0.52
+        }
+    }
+
+    var midiRateHz: Int {
+        switch self {
+        case .slow: return 10
+        case .medium: return 20
+        case .fast: return 30
+        }
+    }
 }
 
 struct ArpStepEvaluation: Sendable {
@@ -1041,13 +1075,13 @@ struct GestureMappingConfig: Equatable, Sendable {
     var handSizeTarget: GestureEffectTarget = .off
     var twoHandSpreadTarget: GestureEffectTarget = .off
 
-    // Face gesture mappings
+    // Face gesture mappings (all key synth controls wired out of the box)
     var mouthOpenTarget: GestureEffectTarget = .filterCutoff
     var smileTarget: GestureEffectTarget = .echo
     var frownTarget: GestureEffectTarget = .reverb
     var browRaiseTarget: GestureEffectTarget = .resonance
     var headTiltTarget: GestureEffectTarget = .pitch
-    var eyeOpennessTarget: GestureEffectTarget = .pitch
+    var eyeOpennessTarget: GestureEffectTarget = .arpSpeed
     var reachTarget: GestureEffectTarget = .pitch
     var armSpreadTarget: GestureEffectTarget = .filterCutoff
     var horizontalTarget: GestureEffectTarget = .filterCutoff

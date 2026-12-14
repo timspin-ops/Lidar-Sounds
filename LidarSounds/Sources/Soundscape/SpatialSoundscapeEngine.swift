@@ -24,7 +24,8 @@ enum SoundscapeMappingBuilder {
         var thereminMinFrequencyHz: Float = 110
         var thereminResonance: Float = 0.08
         var motionSmoothing: Float = 0.84
-        var trackingSmoothing: Float = 0.65
+        var trackingSmoothing: Float = 0.68
+        var sensorResponseRate: SensorResponseRate = .medium
         var closerRaisesPitch: Bool = true
         var holdHandWhenLost: Bool = false
         var handChannelCount: Int = 2
@@ -1600,6 +1601,7 @@ private final class SoundscapePipelineBridge: @unchecked Sendable {
     var sessionStartTime: TimeInterval = Date().timeIntervalSinceReferenceDate
     var lastCameraPosition: SIMD3<Float>?
     var lastCameraTransform: simd_float4x4 = matrix_identity_float4x4
+    var lastHandSubmitTime: TimeInterval = 0
     var latestMotion = MotionAnalysisSnapshot()
     var latestOrchestra: [OrchestraVoiceTelemetry] = []
     var latestAnchors: [UUID: LiDARMotionAnalyzer.RawOrchestraAnchor] = [:]
@@ -1731,9 +1733,16 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     @Published var lastSwishDirection: Float = 0
     @Published var tinyMovementBoost: Float = 2.0 { didSet { syncTinyBoost() } }
     @Published var motionSmoothing: Float = 0.84 { didSet { syncConfigSnapshot() } }
-    @Published var trackingSmoothing: Float = 0.62 {
+    @Published var trackingSmoothing: Float = 0.68 {
         didSet {
             bridge.expressionTracker.setSmoothingRetention(trackingSmoothing)
+            syncConfigSnapshot()
+        }
+    }
+    @Published var sensorResponseRate: SensorResponseRate = .medium {
+        didSet {
+            trackingSmoothing = sensorResponseRate.smoothingRetention
+            externalOutput.outputRateHz = sensorResponseRate.midiRateHz
             syncConfigSnapshot()
         }
     }
@@ -1902,74 +1911,150 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         }
         switch vibe {
         case .warm:
-            channelEngines = [.analogSynth, .ambientPad, .analogSynth, .bell]
+            channelEngines = [.analogSynth, .ambientPad, .fmSynth, .bell]
             selectedEngine = .analogSynth
             voices[0].engine = .analogSynth
+            voices[0].enabled = true
+            voices[0].octaveOffset = -1
             voices[1].engine = .ambientPad
-            voices[2].engine = .analogSynth
+            voices[1].enabled = true
+            voices[1].octaveOffset = -1
+            voices[2].engine = .fmSynth
+            voices[2].enabled = false
             voices[3].engine = .bell
-            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.68, motionMod: 0.22)
-            rack.echo = AudioEffectSlot(enabled: true, amount: 0.54, motionMod: 0.18)
-            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.30, motionMod: 0.12)
-            rack.tapeSaturation = AudioEffectSlot(enabled: true, amount: 0.24, motionMod: 0.12)
-            arpeggiator.enabled = false
+            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.78, motionMod: 0.20)
+            rack.echo = AudioEffectSlot(enabled: true, amount: 0.62, motionMod: 0.16)
+            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.34, motionMod: 0.12)
+            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.12, motionMod: 0.10)
+            arpeggiator.enabled = true
+            arpeggiator.pattern = .upDown
+            arpeggiator.bpm = 104
+            arpeggiator.filterCutoffHz = 420
+            arpeggiator.filterResonance = 0.24
             arpeggiator.interplayEnabled = false
         case .space:
             channelEngines = [.ambientPad, .choir, .granularSynth, .drone]
             selectedEngine = .ambientPad
             voices[0].engine = .ambientPad
+            voices[0].enabled = true
+            voices[0].octaveOffset = -1
             voices[1].engine = .choir
+            voices[1].enabled = true
+            voices[1].octaveOffset = -1
             voices[2].engine = .granularSynth
+            voices[2].enabled = true
             voices[3].engine = .drone
-            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.84, motionMod: 0.24)
-            rack.echo = AudioEffectSlot(enabled: true, amount: 0.72, motionMod: 0.22)
-            rack.delay = AudioEffectSlot(enabled: true, amount: 0.28, motionMod: 0.14)
-            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.42, motionMod: 0.14)
-            rack.tapeSaturation = AudioEffectSlot(enabled: true, amount: 0.18, motionMod: 0.10)
-            arpeggiator.enabled = false
+            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.88, motionMod: 0.22)
+            rack.echo = AudioEffectSlot(enabled: true, amount: 0.76, motionMod: 0.20)
+            rack.delay = AudioEffectSlot(enabled: true, amount: 0.24, motionMod: 0.12)
+            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.44, motionMod: 0.14)
+            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.10, motionMod: 0.10)
+            arpeggiator.enabled = true
+            arpeggiator.pattern = .spaceCascade
+            arpeggiator.bpm = 96
+            arpeggiator.filterCutoffHz = 380
+            arpeggiator.filterResonance = 0.20
             arpeggiator.interplayEnabled = false
         case .glass:
-            channelEngines = [.wavetable, .bell, .ambientPad, .choir]
-            selectedEngine = .wavetable
-            voices[0].engine = .wavetable
+            channelEngines = [.fmSynth, .bell, .ambientPad, .choir]
+            selectedEngine = .fmSynth
+            voices[0].engine = .fmSynth
+            voices[0].enabled = true
+            voices[0].octaveOffset = -1
             voices[1].engine = .bell
+            voices[1].enabled = true
+            voices[1].octaveOffset = 0
             voices[2].engine = .ambientPad
+            voices[2].enabled = true
             voices[3].engine = .choir
-            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.72, motionMod: 0.20)
-            rack.echo = AudioEffectSlot(enabled: true, amount: 0.58, motionMod: 0.16)
-            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.40, motionMod: 0.14)
-            rack.phaser = AudioEffectSlot(enabled: true, amount: 0.16, motionMod: 0.10)
-            arpeggiator.enabled = false
+            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.78, motionMod: 0.20)
+            rack.echo = AudioEffectSlot(enabled: true, amount: 0.66, motionMod: 0.16)
+            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.36, motionMod: 0.12)
+            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.10, motionMod: 0.10)
+            arpeggiator.enabled = true
+            arpeggiator.pattern = .shimmer
+            arpeggiator.bpm = 112
+            arpeggiator.filterCutoffHz = 520
+            arpeggiator.filterResonance = 0.22
             arpeggiator.interplayEnabled = false
         case .pulse:
-            // EDM Acid 303 & Supersaw Trance Showcase
-            channelEngines = [.drone, .analogSynth, .wavetable, .bell]
+            // Lush EDM Trance Showcase
+            channelEngines = [.drone, .analogSynth, .ambientPad, .bell]
             selectedEngine = .analogSynth
             voices[0].engine = .drone
             voices[0].enabled = true
             voices[0].octaveOffset = -1
             voices[1].engine = .analogSynth
             voices[1].enabled = true
-            voices[2].engine = .wavetable
+            voices[1].octaveOffset = -1
+            voices[2].engine = .ambientPad
             voices[2].enabled = true
             voices[3].engine = .bell
             voices[0].arpeggiatorEnabled = true
             voices[1].arpeggiatorEnabled = true
             voices[2].arpeggiatorEnabled = true
-            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.64, motionMod: 0.20)
-            rack.echo = AudioEffectSlot(enabled: true, amount: 0.56, motionMod: 0.18)
-            rack.delay = AudioEffectSlot(enabled: true, amount: 0.24, motionMod: 0.12)
-            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.28, motionMod: 0.10)
-            rack.tapeSaturation = AudioEffectSlot(enabled: true, amount: 0.26, motionMod: 0.12)
-            rack.autoPan = AudioEffectSlot(enabled: true, amount: 0.20, motionMod: 0.12)
+            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.72, motionMod: 0.20)
+            rack.echo = AudioEffectSlot(enabled: true, amount: 0.64, motionMod: 0.18)
+            rack.delay = AudioEffectSlot(enabled: true, amount: 0.22, motionMod: 0.10)
+            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.30, motionMod: 0.10)
+            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.14, motionMod: 0.10)
+            rack.autoPan = AudioEffectSlot(enabled: true, amount: 0.16, motionMod: 0.10)
             arpeggiator.enabled = true
             arpeggiator.interplayEnabled = true
+            arpeggiator.pattern = .tranceGate
+            arpeggiator.bpm = 130
+            arpeggiator.filterCutoffHz = 460
+            arpeggiator.filterResonance = 0.28
+            arpeggiator.octaveSpan = 1
+            arpeggiator.evolveAmount = 0.0
+        case .acid:
+            // Deep 303 Acid Groove with Resonant Filter Sweep
+            channelEngines = [.drone, .analogSynth, .fmSynth, .bell]
+            selectedEngine = .drone
+            voices[0].engine = .drone
+            voices[0].enabled = true
+            voices[0].octaveOffset = -1
+            voices[1].engine = .analogSynth
+            voices[1].enabled = true
+            voices[1].octaveOffset = -1
+            voices[2].engine = .fmSynth
+            voices[2].enabled = false
+            voices[3].engine = .bell
+            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.68, motionMod: 0.18)
+            rack.echo = AudioEffectSlot(enabled: true, amount: 0.66, motionMod: 0.18)
+            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.24, motionMod: 0.10)
+            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.14, motionMod: 0.10)
+            arpeggiator.enabled = true
             arpeggiator.pattern = .acid303
-            arpeggiator.bpm = 134
-            arpeggiator.filterCutoffHz = 560
-            arpeggiator.filterResonance = 0.56
-            arpeggiator.octaveSpan = 2
-            arpeggiator.evolveAmount = 0.70
+            arpeggiator.bpm = 128
+            arpeggiator.filterCutoffHz = 360
+            arpeggiator.filterResonance = 0.44
+            arpeggiator.acidSlideEnabled = true
+            arpeggiator.interplayEnabled = false
+        case .dream:
+            // Hypnotic Polyrhythmic Chillout Pad + Rhodes + Choir
+            channelEngines = [.ambientPad, .fmSynth, .choir, .bell]
+            selectedEngine = .ambientPad
+            voices[0].engine = .ambientPad
+            voices[0].enabled = true
+            voices[0].octaveOffset = -1
+            voices[1].engine = .fmSynth
+            voices[1].enabled = true
+            voices[1].octaveOffset = -1
+            voices[2].engine = .choir
+            voices[2].enabled = true
+            voices[2].octaveOffset = -1
+            voices[3].engine = .bell
+            rack.reverb = AudioEffectSlot(enabled: true, amount: 0.86, motionMod: 0.22)
+            rack.echo = AudioEffectSlot(enabled: true, amount: 0.74, motionMod: 0.20)
+            rack.chorus = AudioEffectSlot(enabled: true, amount: 0.42, motionMod: 0.14)
+            rack.tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.10, motionMod: 0.10)
+            arpeggiator.enabled = true
+            arpeggiator.pattern = .polyrhythm
+            arpeggiator.bpm = 108
+            arpeggiator.filterCutoffHz = 400
+            arpeggiator.filterResonance = 0.22
+            arpeggiator.interplayEnabled = false
         }
         var channels = handChannels
         for index in channels.indices where index < channelEngines.count {
@@ -2290,6 +2375,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             thereminResonance: thereminResonance,
             motionSmoothing: motionSmoothing,
             trackingSmoothing: trackingSmoothing,
+            sensorResponseRate: sensorResponseRate,
             closerRaisesPitch: closerRaisesPitch,
             holdHandWhenLost: holdHandWhenLost,
             handChannelCount: handChannelCount,
@@ -2855,20 +2941,24 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         let isFrontFace = (cfg.useFrontTrueDepthGlobal && !cfg.isUpsideDown) && bridge.isTrueDepthSupportedFlag
 
         if isFrontFace || cfg.mode == .expression || cfg.mode == .theremin || cfg.mode == .dualHandTheremin {
-            bridge.handTracker.submitFrame(
-                pixelBuffer: frame.capturedImage,
-                depthBuffer: depthData?.depthMap,
-                capturedDepthData: isFrontFace ? frame.capturedDepthData : nil,
-                fallbackGrid: grid,
-                gridWidth: bridge.motionAnalyzer.gridWidth,
-                gridHeight: bridge.motionAnalyzer.gridHeight,
-                timestamp: frame.timestamp,
-                maxHandCount: cfg.mode == .dualHandTheremin ? 4 : max(2, cfg.handChannelCount),
-                isFrontCamera: isFrontFace,
-                maxRangeMeters: cfg.thereminFarMeters + 0.12,
-                holdWhenLost: cfg.holdHandWhenLost,
-                smoothingRetention: cfg.trackingSmoothing
-            )
+            let scanInterval = cfg.sensorResponseRate.handScanInterval
+            if frame.timestamp - bridge.lastHandSubmitTime >= scanInterval {
+                bridge.lastHandSubmitTime = frame.timestamp
+                bridge.handTracker.submitFrame(
+                    pixelBuffer: frame.capturedImage,
+                    depthBuffer: depthData?.depthMap,
+                    capturedDepthData: isFrontFace ? frame.capturedDepthData : nil,
+                    fallbackGrid: grid,
+                    gridWidth: bridge.motionAnalyzer.gridWidth,
+                    gridHeight: bridge.motionAnalyzer.gridHeight,
+                    timestamp: frame.timestamp,
+                    maxHandCount: 2,
+                    isFrontCamera: isFrontFace,
+                    maxRangeMeters: cfg.thereminFarMeters + 0.12,
+                    holdWhenLost: cfg.holdHandWhenLost,
+                    smoothingRetention: cfg.trackingSmoothing
+                )
+            }
         }
         if cfg.mode == .expression && !isFrontFace {
             bridge.expressionTracker.submitRearPersonFrame(
