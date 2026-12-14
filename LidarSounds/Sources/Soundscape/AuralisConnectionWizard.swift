@@ -101,15 +101,16 @@ struct AuralisConnectionWizard: View {
     @ObservedObject var output: ExternalOutputBridge
 
     enum ConnectionType: String, CaseIterable, Identifiable {
-        case bluetooth = "Bluetooth"
-        case wifiOSC = "Wi-Fi OSC"
-        case usb = "USB / Cable"
+        case bluetooth = "MIDI - Bluetooth"
+        case wifiOSC = "MIDI - OSC Wi-Fi"
+        case usb = "MIDI - USB"
         var id: String { rawValue }
     }
 
     @State private var step = 0
     @State private var connType: ConnectionType = .bluetooth
     @State private var btPickerRole: BluetoothMIDIPickerSheet.Role? = nil
+    @State private var showFullGuide = false
 
     var body: some View {
         NavigationStack {
@@ -142,6 +143,18 @@ struct AuralisConnectionWizard: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showFullGuide = true
+                    } label: {
+                        Label("Help", systemImage: "questionmark.circle.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.cyan)
+                    }
+                }
+            }
+            .sheet(isPresented: $showFullGuide) {
+                AuralisGuideSheet()
             }
             .sheet(item: $btPickerRole) { role in
                 NavigationStack {

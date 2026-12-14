@@ -1290,6 +1290,7 @@ enum SoundscapeMappingBuilder {
             }
             if let arpGlide = voice0Arp.glideRate {
                 v0.pitchGlideRate = arpGlide
+                v0.releaseRate = 0.0022
             }
             if let stepID = voice0Arp.stepID {
                 v0.impulseID = stepID
@@ -1911,6 +1912,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         for index in voices.indices {
             voices[index].arpeggiatorEnabled = false
         }
+        arpeggiator.acidSlideEnabled = false
         switch vibe {
         case .warm:
             channelEngines = [.analogSynth, .ambientPad, .fmSynth, .bell]

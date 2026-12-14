@@ -151,6 +151,9 @@ struct SpatialSoundscapeView: View {
         }
         .onChange(of: activeTab) { _, tab in
             engine.controllerOnly = tab == .controller
+            if tab == .controller && !engine.externalOutput.midiEnabled && !engine.externalOutput.oscEnabled {
+                showConnectionWizard = true
+            }
         }
         .onChange(of: engine.sensorSource) { _, sensor in
             let supported: [ExpressionControl] = sensor == .frontTrueDepth
@@ -230,9 +233,19 @@ struct SpatialSoundscapeView: View {
                             .background(engine.isMuted ? Color.mint.opacity(0.16) : Color.red.opacity(0.30), in: Capsule())
                     }
                     Button {
+                        showGuide = true
+                    } label: {
+                        Label("Help", systemImage: "questionmark.circle")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 8)
+                            .background(Color.cyan.opacity(0.16), in: Capsule())
+                            .foregroundStyle(.cyan)
+                    }
+                    Button {
                         showConnectionWizard = true
                     } label: {
-                        Label("Setup", systemImage: "slider.horizontal.3")
+                        Label("Connect", systemImage: "slider.horizontal.3")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
