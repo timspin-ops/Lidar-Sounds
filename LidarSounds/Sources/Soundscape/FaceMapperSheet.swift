@@ -524,36 +524,39 @@ struct FaceMapperSheet: View {
 
     private var diagnosticsTab: some View {
         VStack(alignment: .leading, spacing: 12) {
-            diagSection("FACE TRACKING (LAYER 1)") {
-                ForEach(TrackingSourceID.faceControls) { src in
-                    let val = output.latestTrackingValues[src]
-                    diagRow(src.displayName, val.map { String(format: "%.2f", $0) } ?? "—")
+            diagSection("LIVE MIDI / OSC MONITOR (\(output.midiMessagesPerSecond) MIDI/s · \(output.oscMessagesPerSecond) OSC/s)") {
+                HStack {
+                    Text("LAST MESSAGE")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Spacer()
+                    Button("Clear") { output.clearDiagnosticsLog() }
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.cyan)
                 }
-            }
+                Text(output.lastMIDIMessageSummary)
+                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                    .foregroundStyle(.cyan)
 
-            diagSection("HANDS & DEPTH (LAYER 1)") {
-                ForEach(TrackingSourceID.handAndDepthControls) { src in
-                    let val = output.latestTrackingValues[src]
-                    diagRow(src.displayName, val.map { String(format: "%.2f", $0) } ?? "—")
-                }
-            }
-
-            diagSection("MIDI OUTPUT (\(output.midiMessagesPerSecond) msg/s)") {
                 if output.latestMIDIReadouts.isEmpty {
-                    Text("No MIDI messages sent yet. Tap a face gesture to map or tap TEST C4.")
+                    Text("No MIDI/OSC messages sent yet. Tap a face gesture or TEST C4.")
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.6))
                 } else {
+                    Divider().background(Color.white.opacity(0.15))
                     ForEach(output.latestMIDIReadouts) { item in
                         diagRow(item.label, item.value)
                     }
                 }
                 if !output.recentMIDILog.isEmpty {
                     Divider().background(Color.white.opacity(0.15))
+                    Text("RECENT MESSAGES (CHANNEL · TYPE · VALUE)")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.55))
                     ForEach(output.recentMIDILog, id: \.self) { line in
                         Text(line)
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(.white.opacity(0.82))
                     }
                 }
             }
@@ -574,6 +577,20 @@ struct FaceMapperSheet: View {
                 diagRow("Status", output.oscStatus)
                 diagRow("Target", "\(output.oscHost):\(output.oscPort)")
                 diagRow("Last Packet", output.lastOSCPacket)
+            }
+
+            diagSection("FACE TRACKING (LAYER 1)") {
+                ForEach(TrackingSourceID.faceControls) { src in
+                    let val = output.latestTrackingValues[src]
+                    diagRow(src.displayName, val.map { String(format: "%.2f", $0) } ?? "—")
+                }
+            }
+
+            diagSection("HANDS & DEPTH (LAYER 1)") {
+                ForEach(TrackingSourceID.handAndDepthControls) { src in
+                    let val = output.latestTrackingValues[src]
+                    diagRow(src.displayName, val.map { String(format: "%.2f", $0) } ?? "—")
+                }
             }
         }
     }
@@ -958,7 +975,11 @@ private struct GestureDetailMapperView: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.cyan.opacity(0.85))
 
-            if !savedBanner.isEmpty {
+            if !output.activeLearnLabel.isEmpty {
+                Text(output.activeLearnLabel)
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.yellow)
+            } else if !savedBanner.isEmpty {
                 Text(savedBanner)
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(.mint)

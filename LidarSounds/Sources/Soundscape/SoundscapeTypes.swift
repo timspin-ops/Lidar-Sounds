@@ -270,20 +270,20 @@ enum SoundDestination: String, CaseIterable, Identifiable, Hashable, Sendable {
 struct ArpeggiatorConfig: Equatable, Sendable {
     var enabled: Bool = false
     var interplayEnabled: Bool = false
-    var pattern: ArpPattern = .evolvingLead
-    var noteCount: Int = 6
+    var pattern: ArpPattern = .tranceGate
+    var noteCount: Int = 4
     var soundDestination: SoundDestination = .all
-    var bpm: Float = 132.0
+    var bpm: Float = 124.0
     var engine: SynthEngineType = .analogSynth
     var volume: Float = 0.72
-    var filterSweepRateHz: Float = 0.28
-    var filterSweepDepth: Float = 0.85
-    var filterResonance: Float = 0.48
-    var filterCutoffHz: Float = 620.0
-    var octaveSpan: Int = 2
+    var filterSweepRateHz: Float = 0.14
+    var filterSweepDepth: Float = 0.22
+    var filterResonance: Float = 0.26
+    var filterCutoffHz: Float = 460.0
+    var octaveSpan: Int = 1
     var acidSlideEnabled: Bool = true
-    var evolveAmount: Float = 0.65
-    var swing: Float = 0.08
+    var evolveAmount: Float = 0.0
+    var swing: Float = 0.04
 }
 
 struct SynthVoiceConfig: Identifiable, Equatable, Sendable {
@@ -478,13 +478,13 @@ enum ArpeggiatorEngine {
             isSlide = config.acidSlideEnabled && (step16 == 4 || step16 == 10)
         }
 
-        // Rhythmic LFO sweep + resonant Acid/EDM cutoff contour
+        // Smooth rhythmic filter contour (warm analog sweep, never harsh)
         let lfo = 0.5 + 0.5 * Float(sin(2.0 * Double.pi * Double(max(0.05, config.filterSweepRateHz)) * timestamp))
-        let sweepNorm = max(0, min(1, lfo * config.filterSweepDepth + max(0, min(1, motionMod)) * 0.35 + max(0, min(1, expressionMod)) * 0.25))
-        let baseCut = max(160.0, min(5500.0, config.filterCutoffHz))
-        let accentBoost: Float = isAccent ? 2400.0 : 0.0
-        let cutoffHz = min(9200.0, baseCut + powf(sweepNorm, 1.4) * 4600.0 + accentBoost)
-        let resonance = min(0.84, max(0.08, config.filterResonance + (isAccent ? 0.20 : 0.0)))
+        let sweepNorm = max(0, min(1, lfo * config.filterSweepDepth + max(0, min(1, motionMod)) * 0.30 + max(0, min(1, expressionMod)) * 0.35))
+        let baseCut = max(160.0, min(4200.0, config.filterCutoffHz))
+        let accentBoost: Float = isAccent ? 920.0 : 0.0
+        let cutoffHz = min(5600.0, baseCut + powf(sweepNorm, 1.5) * 2400.0 + accentBoost)
+        let resonance = min(0.74, max(0.08, config.filterResonance + (isAccent ? 0.12 : 0.0)))
 
         let gateGain: Float
         if isRest {
@@ -821,7 +821,7 @@ struct AudioEffectsRack: Equatable, Sendable {
     var phaser = AudioEffectSlot(enabled: false, amount: 0.32, motionMod: 0.55)
     var distortion = AudioEffectSlot(enabled: false, amount: 0.22, motionMod: 0.60)
     var bitcrush = AudioEffectSlot(enabled: false, amount: 0.20, motionMod: 0.50)
-    var tapeSaturation = AudioEffectSlot(enabled: true, amount: 0.22, motionMod: 0.15)
+    var tapeSaturation = AudioEffectSlot(enabled: false, amount: 0.14, motionMod: 0.10)
     var autoPan = AudioEffectSlot(enabled: false, amount: 0.28, motionMod: 0.65)
     var spatialAudio = AudioEffectSlot(enabled: true, amount: 0.85, motionMod: 0.50)
 

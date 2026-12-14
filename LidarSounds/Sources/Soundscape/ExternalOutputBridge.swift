@@ -529,6 +529,8 @@ final class ExternalOutputBridge: ObservableObject {
     @Published private(set) var latestTrackingValues: [TrackingSourceID: Float] = [:]
     @Published private(set) var latestMIDIReadouts: [MIDIOutputReadout] = []
     @Published private(set) var recentMIDILog: [String] = []
+    @Published private(set) var lastMIDIMessageSummary: String = "None"
+    @Published private(set) var activeLearnLabel: String = ""
     @Published private(set) var lastOSCPacket: String = "None"
     @Published private(set) var oscMessagesPerSecond: Int = 0
     @Published private(set) var midiMessagesPerSecond: Int = 0
@@ -765,11 +767,18 @@ final class ExternalOutputBridge: ObservableObject {
 
         midiRateCounter += messages.count
         for msg in messages {
-            recordMIDIDiagnostic(msg)
+            recordMIDIDiagnostic(msg, transport: "MIDI")
         }
     }
 
-    private func recordMIDIDiagnostic(_ bytes: [UInt8]) {
+    func clearDiagnosticsLog() {
+        recentMIDILog.removeAll()
+        readoutMap.removeAll()
+        latestMIDIReadouts.removeAll()
+        lastMIDIMessageSummary = "None"
+    }
+
+    private func recordMIDIDiagnostic(_ bytes: [UInt8], transport: String = "MIDI") {
         guard !bytes.isEmpty else { return }
         let status = bytes[0] & 0xF0
         let ch = Int(bytes[0] & 0x0F) + 1
@@ -782,45 +791,50 @@ final class ExternalOutputBridge: ObservableObject {
 
         switch status {
         case 0xB0:
-            key = "CC\(d1) · Ch\(ch)"
+            let ccName = Self.friendlyCCName(d1).map { " (\($0))" } ?? ""
+            key = "Ch \(ch) · CC \(d1)\(ccName)"
             valStr = "\(d2)"
-            logLine = "CC\(d1) = \(d2) (Ch\(ch))"
+            logLine = "[\(transport)] Ch \(ch) · CC \(d1)\(ccName) = \(d2)"
         case 0xE0:
             let bend14 = d1 | (d2 << 7)
-            key = "Pitch Bend · Ch\(ch)"
+            key = "Ch \(ch) · Pitch Bend"
             valStr = "\(bend14)"
-            logLine = "Pitch Bend = \(bend14) (Ch\(ch))"
+            logLine = "[\(transport)] Ch \(ch) · Pitch Bend = \(bend14)"
         case 0x90:
-            key = "Note On · Ch\(ch)"
-            valStr = "\(d1) vel \(d2)"
-            logLine = "Note On #\(d1) vel \(d2) (Ch\(ch))"
+            let noteName = Self.midiNoteName(d1)
+            key = "Ch \(ch) · Note On"
+            valStr = "\(noteName) (#\(d1)) vel \(d2)"
+            logLine = "[\(transport)] Ch \(ch) · Note On \(noteName) (#\(d1)) vel \(d2)"
         case 0x80:
-            key = "Note Off · Ch\(ch)"
-            valStr = "\(d1)"
-            logLine = "Note Off #\(d1) (Ch\(ch))"
+            let noteName = Self.midiNoteName(d1)
+            key = "Ch \(ch) · Note Off"
+            valStr = "\(noteName) (#\(d1))"
+            logLine = "[\(transport)] Ch \(ch) · Note Off \(noteName) (#\(d1))"
         case 0xD0:
-            key = "Ch Press · Ch\(ch)"
+            key = "Ch \(ch) · Ch Pressure"
             valStr = "\(d1)"
-            logLine = "Ch Pressure = \(d1) (Ch\(ch))"
+            logLine = "[\(transport)] Ch \(ch) · Ch Pressure = \(d1)"
         case 0xA0:
-            key = "Poly AT #\(d1) · Ch\(ch)"
+            let noteName = Self.midiNoteName(d1)
+            key = "Ch \(ch) · Poly AT \(noteName)"
             valStr = "\(d2)"
-            logLine = "Poly AT #\(d1) = \(d2) (Ch\(ch))"
+            logLine = "[\(transport)] Ch \(ch) · Poly AT \(noteName) (#\(d1)) = \(d2)"
         case 0xC0:
-            key = "Program · Ch\(ch)"
+            key = "Ch \(ch) · Program"
             valStr = "\(d1)"
-            logLine = "Program Change #\(d1) (Ch\(ch))"
+            logLine = "[\(transport)] Ch \(ch) · Program Change #\(d1)"
         default:
             return
         }
 
+        lastMIDIMessageSummary = logLine
         readoutMap[key] = valStr
         latestMIDIReadouts = readoutMap
             .sorted { $0.key < $1.key }
             .map { MIDIOutputReadout(id: $0.key, label: $0.key, value: $0.value) }
         recentMIDILog.insert(logLine, at: 0)
-        if recentMIDILog.count > 8 {
-            recentMIDILog.removeLast(recentMIDILog.count - 8)
+        if recentMIDILog.count > 16 {
+            recentMIDILog.removeLast(recentMIDILog.count - 16)
         }
     }
 
@@ -876,63 +890,105 @@ final class ExternalOutputBridge: ObservableObject {
         }
     }
 
-    /// Sends an isolated, unmistakable MIDI Learn pulse/sweep (and Surge XT OSC if enabled).
-    /// Temporarily pauses all other rules for 2.5s so DAWs / Surge XT latch cleanly onto ONLY this control.
+    /// Sends a 2.4-second isolated Learn sweep (mutes all other rules for 3.0s)
+    /// so DAWs / Surge XT MIDI Learn cannot miss the exact Channel + CC/Note/Bend.
     func sendLearnPulse(for rule: MIDIMappingRule) {
-        learnMuteUntil = Date.timeIntervalSinceReferenceDate + 2.5
+        learnMuteUntil = Date.timeIntervalSinceReferenceDate + 3.0
+        activeLearnLabel = "SWEEPING \(rule.summaryLabel)..."
         let ch = UInt8(max(0, min(15, rule.channel - 1)))
         let mpeCh = UInt8(max(1, min(15, rule.channel - 1)))
         let num = UInt8(max(0, min(127, rule.midiNumber)))
-
-        func emit(_ bytes: [UInt8]) {
-            if midiEnabled { sendMIDIBatch([bytes]) }
-            if oscEnabled && oscFormat == .surgeXT {
-                mirrorMIDIToSurgeOSC(bytes)
-            }
-        }
 
         if !midiEnabled && !oscEnabled { midiEnabled = true }
         if midiEnabled {
             ensureMIDISetup()
             refreshDestinations()
         }
+        if oscEnabled && oscConnection == nil {
+            reconnectOSC()
+        }
+
+        let sweepSteps: [UInt8] = [10, 35, 64, 96, 127, 96, 64, 35, 10]
+        let bendSteps: [Float] = [0.5, 0.72, 0.95, 0.72, 0.5, 0.25, 0.5]
+
+        func emitNow(_ bytes: [UInt8]) {
+            if midiEnabled { sendMIDIBatch([bytes]) }
+            if oscEnabled && oscFormat == .surgeXT {
+                mirrorMIDIToSurgeOSC(bytes)
+            }
+        }
 
         switch rule.outputType {
         case .disabled:
-            break
+            activeLearnLabel = ""
+            return
         case .cc:
-            emit([0xB0 | ch, num, 24])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                emit([0xB0 | ch, num, 96])
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
-                emit([0xB0 | ch, num, 127])
+            for (idx, v) in sweepSteps.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(idx) * 0.24) { [weak self] in
+                    guard self != nil else { return }
+                    emitNow([0xB0 | ch, num, v])
+                }
             }
         case .note:
-            emit([0x90 | ch, num, 100])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                emit([0x80 | ch, num, 0])
+            for i in 0..<3 {
+                let start = Double(i) * 0.65
+                DispatchQueue.main.asyncAfter(deadline: .now() + start) { [weak self] in
+                    guard self != nil else { return }
+                    emitNow([0x90 | ch, num, 100])
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + start + 0.30) { [weak self] in
+                    guard self != nil else { return }
+                    emitNow([0x80 | ch, num, 0])
+                }
             }
         case .pitchBend:
-            emit(Self.pitchBendBytes(value: 0.78, channel: ch))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                emit(Self.pitchBendBytes(value: 0.5, channel: ch))
+            for (idx, v) in bendSteps.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(idx) * 0.26) { [weak self] in
+                    guard self != nil else { return }
+                    emitNow(Self.pitchBendBytes(value: v, channel: ch))
+                }
             }
         case .channelPressure:
-            emit([0xD0 | ch, 90])
+            for (idx, v) in sweepSteps.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(idx) * 0.24) { [weak self] in
+                    guard self != nil else { return }
+                    emitNow([0xD0 | ch, v])
+                }
+            }
         case .polyAftertouch:
-            emit([0xA0 | ch, num, 90])
+            for (idx, v) in sweepSteps.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(idx) * 0.24) { [weak self] in
+                    guard self != nil else { return }
+                    emitNow([0xA0 | ch, num, v])
+                }
+            }
         case .mpePitch:
-            emit(Self.pitchBendBytes(value: 0.72, channel: mpeCh))
+            for (idx, v) in bendSteps.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(idx) * 0.26) { [weak self] in
+                    guard self != nil else { return }
+                    emitNow(Self.pitchBendBytes(value: v, channel: mpeCh))
+                }
+            }
         case .mpePressure:
-            emit([0xD0 | mpeCh, 90])
+            for (idx, v) in sweepSteps.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(idx) * 0.24) { [weak self] in
+                    guard self != nil else { return }
+                    emitNow([0xD0 | mpeCh, v])
+                }
+            }
         case .mpeTimbre:
-            emit([0xB0 | mpeCh, 74, 24])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                emit([0xB0 | mpeCh, 74, 110])
+            for (idx, v) in sweepSteps.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(idx) * 0.24) { [weak self] in
+                    guard self != nil else { return }
+                    emitNow([0xB0 | mpeCh, 74, v])
+                }
             }
         case .programChange:
-            emit([0xC0 | ch, num])
+            emitNow([0xC0 | ch, num])
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [weak self] in
+            self?.activeLearnLabel = ""
         }
     }
 
@@ -967,6 +1023,9 @@ final class ExternalOutputBridge: ObservableObject {
     private func mirrorMIDIToSurgeOSC(_ bytes: [UInt8]) {
         guard let pkt = Self.surgeOSCPacket(forMIDI: bytes) else { return }
         sendOSC(address: pkt.address, floats: pkt.floats)
+        if !midiEnabled {
+            recordMIDIDiagnostic(bytes, transport: "OSC")
+        }
     }
 
     // MARK: - Wi-Fi OSC (UDP, Deadband & Rate-Limited)
