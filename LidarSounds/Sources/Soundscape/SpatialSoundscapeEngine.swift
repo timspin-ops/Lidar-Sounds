@@ -399,7 +399,8 @@ enum SoundscapeMappingBuilder {
         impulseID: UInt32,
         swishID: UInt32 = 0,
         swishDirection: Float = 0,
-        swishIntensity: Float = 0
+        swishIntensity: Float = 0,
+        previousLeadHz: Float? = nil
     ) -> MappingOutput {
         var packet = DSPControlPacket()
         packet.effects = config.effects
@@ -698,11 +699,18 @@ enum SoundscapeMappingBuilder {
                         mod: &mod,
                         routedChanges: &routedGestureChanges
                     )
-                    let browControl: ExpressionControl = expression.leftBrowRaise >= expression.rightBrowRaise ? .leftBrow : .rightBrow
                     applyRoutedGestureTarget(
-                        config.gestureMapping.browRaiseTarget,
-                        value: expression.browRaiseAmount,
-                        control: browControl,
+                        config.gestureMapping.effectiveLeftBrowTarget(),
+                        value: expression.leftBrowRaise,
+                        control: .leftBrow,
+                        mapping: config.gestureMapping,
+                        mod: &mod,
+                        routedChanges: &routedGestureChanges
+                    )
+                    applyRoutedGestureTarget(
+                        config.gestureMapping.effectiveRightBrowTarget(),
+                        value: expression.rightBrowRaise,
+                        control: .rightBrow,
                         mapping: config.gestureMapping,
                         mod: &mod,
                         routedChanges: &routedGestureChanges
@@ -826,12 +834,14 @@ enum SoundscapeMappingBuilder {
                     var synthVoice = v0
                     synthVoice.active = true
                     synthVoice.engine = voiceConfig.engine
+                    synthVoice.pureTheremin = (stepID == nil)
                     synthVoice.frequencyHz = frequencyHz
                     synthVoice.gain = gain
                     synthVoice.cutoffHz = stepCutoff.map { max($0, v0.cutoffHz * 0.4 + $0 * 0.6) } ?? v0.cutoffHz
                     synthVoice.resonance = stepResonance.map { max(v0.resonance, $0) } ?? v0.resonance
+                    synthVoice.vibratoDepth = stepID == nil ? max(0.32, mod.vibrato) : mod.vibrato
                     synthVoice.pan = max(-0.82, min(0.82, v0.pan + (Float(voiceIndex) - 1.5) * 0.16))
-                    synthVoice.pitchGlideRate = stepGlide ?? 0.00055
+                    synthVoice.pitchGlideRate = stepGlide ?? 0.0014
                     if let stepID {
                         synthVoice.impulseID = stepID
                         synthVoice.impulseStrength = stepAccent ? min(1.0, gain * 1.35) : gain
@@ -909,11 +919,18 @@ enum SoundscapeMappingBuilder {
                         mod: &mod,
                         routedChanges: &routedGestureChanges
                     )
-                    let browControl: ExpressionControl = expression.leftBrowRaise >= expression.rightBrowRaise ? .leftBrow : .rightBrow
                     applyRoutedGestureTarget(
-                        config.gestureMapping.browRaiseTarget,
-                        value: expression.browRaiseAmount,
-                        control: browControl,
+                        config.gestureMapping.effectiveLeftBrowTarget(),
+                        value: expression.leftBrowRaise,
+                        control: .leftBrow,
+                        mapping: config.gestureMapping,
+                        mod: &mod,
+                        routedChanges: &routedGestureChanges
+                    )
+                    applyRoutedGestureTarget(
+                        config.gestureMapping.effectiveRightBrowTarget(),
+                        value: expression.rightBrowRaise,
+                        control: .rightBrow,
                         mapping: config.gestureMapping,
                         mod: &mod,
                         routedChanges: &routedGestureChanges
@@ -1282,7 +1299,8 @@ enum SoundscapeMappingBuilder {
                     scale: activeScale,
                     rootSemitone: (activeRoot + mod.keyShiftSemitones) % 12,
                     customPitchClasses: config.customPitchClasses,
-                    quantizeAmount: max(0.82, config.pitchQuantizeAmount)
+                    quantizeAmount: max(0.82, config.pitchQuantizeAmount),
+                    previousHz: previousLeadHz
                 )
             }
             let voice0Arp = arpeggiatedVoice(
@@ -1911,7 +1929,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         effects.reverb.amount = Float.random(in: 0.40...0.78)
         effects.chorus.amount = Float.random(in: 0.20...0.60)
 
-        let fxPool: [GestureEffectTarget] = [.filterCutoff, .pitch, .echo, .reverb, .resonance, .vibrato, .arpSpeed, .synthEngine, .musicalKey]
+        let fxPool: [GestureEffectTarget] = [.filterCutoff, .pitch, .echo, .reverb, .resonance, .vibrato, .synthEngine, .musicalKey]
         gestureMapping.fingerCountTarget = fxPool.randomElement() ?? .filterCutoff
         gestureMapping.handSizeTarget = fxPool.randomElement() ?? .resonance
         gestureMapping.twoHandSpreadTarget = .off
@@ -2504,6 +2522,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             bridge.latestOrchestra = syntheticOrchestra
         }
         let orch = bridge.latestOrchestra
+        let prevFreq: Float? = bridge.latestHeadlineFreq > 20 ? bridge.latestHeadlineFreq : nil
         bridge.lock.unlock()
 
         let mapped = SoundscapeMappingBuilder.buildControlPacket(
@@ -2516,7 +2535,8 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             touchPrimary: tp,
             touchSecondary: ts,
             touchHands: th,
-            impulseID: imp
+            impulseID: imp,
+            previousLeadHz: prevFreq
         )
         bridge.dsp.updateControl(mapped.packet)
         bridge.lock.lock()
@@ -3090,6 +3110,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         let tp = bridge.touchPrimary
         let ts = bridge.touchSecondary
         let th = bridge.touchHands
+        let prevFreq: Float? = bridge.latestHeadlineFreq > 20 ? bridge.latestHeadlineFreq : nil
         bridge.lock.unlock()
 
         let mapped = SoundscapeMappingBuilder.buildControlPacket(
@@ -3105,7 +3126,8 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
             impulseID: imp,
             swishID: sID,
             swishDirection: sDir,
-            swishIntensity: sInt
+            swishIntensity: sInt,
+            previousLeadHz: prevFreq
         )
         bridge.dsp.updateControl(mapped.packet)
 

@@ -704,12 +704,14 @@ enum MusicalPitchMapper {
     }
 
     /// Maps an arbitrary frequency to the nearest scale degree, blended by quantizeAmount (0...1).
+    /// When `previousHz` is supplied, applies a 0.32-semitone hysteresis band so notes never flicker at boundaries.
     static func mapFrequency(
         _ rawHz: Float,
         scale: MusicalScale,
         rootSemitone: Int,
         customPitchClasses: Set<Int>,
-        quantizeAmount: Float
+        quantizeAmount: Float,
+        previousHz: Float? = nil
     ) -> Float {
         let safeHz = max(24.0, min(4200.0, rawHz))
         let rawMIDI = frequencyToMIDI(safeHz)
@@ -733,6 +735,15 @@ enum MusicalPitchMapper {
                     bestDist = dist
                     bestMIDI = candidate
                 }
+            }
+        }
+
+        if let prevHz = previousHz, prevHz > 20 {
+            let prevMIDI = frequencyToMIDI(prevHz)
+            // Stay on previous note unless rawMIDI has moved clearly past the midpoint (+0.32 semitone)
+            let distToPrev = abs(prevMIDI - rawMIDI)
+            if distToPrev <= bestDist + 0.32 {
+                bestMIDI = prevMIDI
             }
         }
 

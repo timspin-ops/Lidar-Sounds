@@ -95,16 +95,18 @@ struct SpatialSoundscapeView: View {
                     .buttonStyle(.plain)
                 } else {
                     topBar
-                    modeSelectorBar
-                        .simultaneousGesture(
-                            DragGesture(minimumDistance: 24).onEnded { value in
-                                if value.translation.height < -24 {
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                                        controlsCollapsed = true
+                    if activeTab == .synth {
+                        modeSelectorBar
+                            .simultaneousGesture(
+                                DragGesture(minimumDistance: 24).onEnded { value in
+                                    if value.translation.height < -24 {
+                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                            controlsCollapsed = true
+                                        }
                                     }
                                 }
-                            }
-                        )
+                            )
+                    }
                     sensorContextBar
                 }
                 Spacer(minLength: 0)
@@ -128,6 +130,9 @@ struct SpatialSoundscapeView: View {
                     onConnectExternal: {
                         withAnimation(.easeOut(duration: 0.2)) {
                             showLaunchOverlay = false
+                            activeTab = .controller
+                            engine.controllerOnly = true
+                            consoleExpanded = true
                         }
                         showConnectionWizard = true
                     }
@@ -1695,6 +1700,8 @@ struct SpatialSoundscapeView: View {
                 primarySoundSelector
             }
 
+            handGesturesQuickCard
+
             magicArpeggiatorSection
 
             DisclosureGroup("CALIBRATE HAND DISTANCE") {
@@ -1933,6 +1940,63 @@ struct SpatialSoundscapeView: View {
                 compactSelectorLabel(title: "INSTRUMENT", value: engine.selectedEngine.shortName, tint: .cyan)
             }
         }
+    }
+
+    private var handGesturesQuickCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("HAND GESTURES", systemImage: "hand.raised.fingers.spread.fill")
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.mint)
+                Spacer()
+                Text(engine.handTracking.primaryHand.detected
+                     ? "\(engine.handTracking.primaryHand.fingerCount) FINGERS · \(engine.handTracking.handCount)H"
+                     : "SHOW HAND TO CAMERA")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(engine.handTracking.primaryHand.detected ? .cyan : .white.opacity(0.45))
+            }
+            HStack(spacing: 6) {
+                SelectionListButton(
+                    title: "Fist / Fingers (0–5)",
+                    selection: $engine.gestureMapping.fingerCountTarget,
+                    options: GestureEffectTarget.allCases,
+                    displayName: \.rawValue
+                ) {
+                    compactSelectorLabel(
+                        title: "FIST/FINGERS",
+                        value: engine.gestureMapping.fingerCountTarget.rawValue,
+                        tint: .mint
+                    )
+                }
+                SelectionListButton(
+                    title: "Hand Size",
+                    selection: $engine.gestureMapping.handSizeTarget,
+                    options: GestureEffectTarget.allCases,
+                    displayName: \.rawValue
+                ) {
+                    compactSelectorLabel(
+                        title: "HAND SIZE",
+                        value: engine.gestureMapping.handSizeTarget.rawValue,
+                        tint: .cyan
+                    )
+                }
+                SelectionListButton(
+                    title: "Two-Hand Spread",
+                    selection: $engine.gestureMapping.twoHandSpreadTarget,
+                    options: GestureEffectTarget.allCases,
+                    displayName: \.rawValue
+                ) {
+                    compactSelectorLabel(
+                        title: "2-HAND",
+                        value: engine.gestureMapping.twoHandSpreadTarget.rawValue,
+                        tint: .purple
+                    )
+                }
+            }
+        }
+        .padding(8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.mint.opacity(0.25), lineWidth: 0.8))
     }
 
     private var magicArpeggiatorSection: some View {
@@ -2245,22 +2309,25 @@ struct SpatialSoundscapeView: View {
                 Button {
                     faceMapperTab = .midi
                 } label: {
-                    Label("FACE MAPPER", systemImage: "face.smiling.inverse")
+                    Label("MIDI MATRIX & DIALS", systemImage: "dial.high.fill")
                         .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(.cyan)
                 Button {
                     faceMapperTab = .diagnostics
                 } label: {
                     Label("DIAG", systemImage: "waveform.path.ecg")
                 }
+                .buttonStyle(.bordered)
                 Button {
                     showConnectionWizard = true
                 } label: {
-                    Label("HELP", systemImage: "questionmark.circle")
+                    Label("SETUP", systemImage: "antenna.radiowaves.left.and.right")
                 }
+                .buttonStyle(.bordered)
             }
             .font(.system(size: 11, weight: .bold, design: .monospaced))
-            .buttonStyle(.bordered)
 
             DisclosureGroup("OSC & UPDATE RATE (\(externalOutput.outputRateHz) Hz)") {
                 VStack(alignment: .leading, spacing: 6) {

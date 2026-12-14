@@ -122,7 +122,7 @@ enum TrackingSourceID: String, CaseIterable, Codable, Identifiable, Hashable, Se
         case .handHeight: return "Hand Height"
         case .leftHandHeight: return "Left Hand Height"
         case .rightHandHeight: return "Right Hand Height"
-        case .handFingers: return "Hand Fingers"
+        case .handFingers: return "Hand Fist / Fingers (0–5)"
         case .handSize: return "Hand Size"
         case .twoHandSpread: return "Two-Hand Spread"
         case .lidarMotion: return "LiDAR Motion"
@@ -1266,30 +1266,37 @@ final class ExternalOutputBridge: ObservableObject {
         high: Int,
         scale: MusicalScale,
         previous: UInt8?,
-        hysteresis: Float = 0.18
+        hysteresis: Float = 0.38
     ) -> UInt8 {
-        let raw = stableMIDINote(
-            value: value,
-            low: min(low, high),
-            high: max(low, high),
-            ascending: true,
-            previous: previous,
-            hysteresis: hysteresis
-        )
-        let intervals = scale.intervals(customPitchClasses: [0, 2, 4, 7, 9])
-        if scale == .chromatic || intervals.isEmpty { return raw }
-        var best = Int(raw)
-        var bestDist = 999
         let lo = max(0, min(127, min(low, high)))
         let hi = max(lo, min(127, max(low, high)))
-        for candidate in lo...hi where intervals.contains(candidate % 12) {
-            let d = abs(candidate - Int(raw))
+        let clamped = max(0.0, min(1.0, value))
+        let exact = Float(lo) + clamped * Float(hi - lo)
+        let intervals = scale.intervals(customPitchClasses: [0, 2, 4, 7, 9])
+        let candidates: [Int]
+        if scale == .chromatic || intervals.isEmpty {
+            candidates = Array(lo...hi)
+        } else {
+            let scaleNotes = (lo...hi).filter { intervals.contains($0 % 12) }
+            candidates = scaleNotes.isEmpty ? Array(lo...hi) : scaleNotes
+        }
+        var best = candidates[0]
+        var bestDist = Float.greatestFiniteMagnitude
+        for candidate in candidates {
+            let d = abs(Float(candidate) - exact)
             if d < bestDist {
                 bestDist = d
                 best = candidate
             }
         }
-        return UInt8(best)
+        if let prev = previous, candidates.contains(Int(prev)) {
+            let distToPrev = abs(Float(prev) - exact)
+            // Stay locked on previous scale note until crossing midpoint + hysteresis
+            if distToPrev <= bestDist + hysteresis {
+                return prev
+            }
+        }
+        return UInt8(max(0, min(127, best)))
     }
 
     nonisolated static func pitchBendBytes(value: Float, channel: UInt8) -> [UInt8] {
@@ -1511,7 +1518,7 @@ final class ExternalOutputBridge: ObservableObject {
                     previous: prevNote
                 )
                 let lastTime = lastRuleNoteTime[rule.id] ?? 0
-                if prevNote != targetNote && (now - lastTime >= 0.07) {
+                if prevNote != targetNote && (now - lastTime >= 0.12) {
                     if let old = activeRuleNotes.removeValue(forKey: rule.id) {
                         batch.append([0x80 | old.channel, old.note, 0])
                     }

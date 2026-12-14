@@ -43,6 +43,7 @@ struct VoiceControlTarget {
     var resonance: Float = 0.25
     var timbre: Float = 0.45
     var vibratoDepth: Float = 0.0
+    var pureTheremin: Bool = false
     var vibratoRateHz: Float = 5.2
     var pan: Float = 0.0
     var azimuth: Float = 0.0
@@ -265,14 +266,14 @@ private final class SynthVoiceDSP {
 
     @inline(__always)
     private func svfLowpass(_ input: Float, cutoffHz: Float, resonance: Float) -> Float {
-        let clampedCut = max(55.0, min(9500.0, cutoffHz))
-        let g = min(0.68, 1.0 - expf(-2.0 * Float.pi * clampedCut * (invSampleRate * 0.5)))
-        let k = max(0.0, min(0.78, resonance)) * 2.6
+        let clampedCut = max(55.0, min(6500.0, cutoffHz))
+        let g = min(0.56, 1.0 - expf(-2.0 * Float.pi * clampedCut * (invSampleRate * 0.5)))
+        let k = max(0.0, min(0.75, resonance)) * 1.85
 
         for _ in 0..<2 {
-            // Clean, silky 4-pole ladder without harsh waveshaping distortion
+            // Creamy, unconditionally stable 4-pole ladder (never screams or aliases)
             let fb = input - k * (lad3 - input * 0.15)
-            let soft = fb / (1.0 + 0.12 * fabsf(fb))
+            let soft = fb / (1.0 + 0.18 * fabsf(fb))
             lad0 += g * (soft - lad0)
             lad1 += g * (lad0 - lad1)
             lad2 += g * (lad1 - lad2)
@@ -285,7 +286,7 @@ private final class SynthVoiceDSP {
             lad2 = 0
             lad3 = 0
         }
-        return lad3 * (1.0 + k * 0.10)
+        return lad3 * (1.0 + k * 0.08)
     }
 
     private func triggerStrike(strength: Float) {
@@ -318,14 +319,14 @@ private final class SynthVoiceDSP {
             triggerStrike(strength: target.impulseStrength)
         }
 
-        // Smooth parameters per sample (1.0 = instant crisp arpeggio snap; <0.01 = portamento glide)
-        let glide = max(0.0001, min(1.0, target.pitchGlideRate))
-        let gainRate = targetGain >= smoothGain ? Float(0.00085) : max(0.00003, min(0.005, target.releaseRate))
-        smoothFreq += (max(24.0, min(3800.0, target.frequencyHz)) - smoothFreq) * glide
+        // Smooth parameters per sample (0.045 = ~0.5ms click-free snap; <0.005 = dreamy portamento)
+        let glide = max(0.0001, min(0.045, target.pitchGlideRate))
+        let gainRate = targetGain >= smoothGain ? Float(0.00065) : max(0.00003, min(0.0035, target.releaseRate))
+        smoothFreq += (max(24.0, min(2600.0, target.frequencyHz)) - smoothFreq) * glide
         smoothGain += (targetGain - smoothGain) * gainRate
-        smoothCutoff += (max(70.0, min(16000.0, target.cutoffHz)) - smoothCutoff) * 0.0012
-        smoothTimbre += (max(0.0, min(1.0, target.timbre)) - smoothTimbre) * 0.0012
-        smoothPan += (max(-1.0, min(1.0, target.pan)) - smoothPan) * 0.0012
+        smoothCutoff += (max(70.0, min(6800.0, target.cutoffHz)) - smoothCutoff) * 0.00085
+        smoothTimbre += (max(0.0, min(1.0, target.timbre)) - smoothTimbre) * 0.00085
+        smoothPan += (max(-1.0, min(1.0, target.pan)) - smoothPan) * 0.00085
 
         // Vibrato + slow LFO + subtle analog drift
         vibratoPhase += target.vibratoRateHz * invSampleRate
@@ -350,27 +351,37 @@ private final class SynthVoiceDSP {
         var raw: Float = 0
         var stereoWidthBias: Float = 0
 
+        if target.pureTheremin {
+            // Classic pure Clara Rockmore / Moog Etherwave singing theremin:
+            // pure sine fundamental + gentle warm 2nd/3rd harmonics + subtle singing vibrato
+            let s1 = sinf(phase0 * 2.0 * Float.pi)
+            let s2 = sinf(phase0 * 4.0 * Float.pi)
+            let s3 = sinf(phase0 * 6.0 * Float.pi)
+            let warmth = 0.08 + smoothTimbre * 0.10
+            let thereminWave = s1 * 0.86 + s2 * warmth + s3 * (warmth * 0.25)
+            raw = svfLowpass(thereminWave * 0.78, cutoffHz: min(5200.0, max(900.0, smoothCutoff * 1.4)), resonance: 0.06)
+            stereoWidthBias = 0
+        } else {
         switch target.engine {
         case .analogSynth:
-            // Silky Juno/Prophet warm poly-analog: triangle body + gentle detuned saw pair + pure sine sub
-            let drift = sinf(driftPhase * 2.0 * Float.pi) * 0.0003
-            let d1 = dt * (0.9972 - drift)
-            let d2 = dt * (1.0028 + drift)
+            // Pure silky Juno/Prophet warm poly-synth: smooth triangle + detuned warm sine pair + pure sine sub (zero sawtooth buzz)
+            let drift = sinf(driftPhase * 2.0 * Float.pi) * 0.00025
+            let d1 = dt * (0.9978 - drift)
+            let d2 = dt * (1.0022 + drift)
             phase1 += d1; if phase1 >= 1.0 { phase1 -= 1.0 }
             phase2 += d2; if phase2 >= 1.0 { phase2 -= 1.0 }
             phase5 += dt * 0.5; if phase5 >= 1.0 { phase5 -= 1.0 }
 
             let tri0 = 1.0 - 4.0 * fabsf(phase0 - 0.5)
-            let s1 = (2.0 * phase1 - 1.0) - polyBLEP(t: phase1, dt: d1)
-            let s2 = (2.0 * phase2 - 1.0) - polyBLEP(t: phase2, dt: d2)
+            let w1 = sinf(phase1 * 2.0 * Float.pi) + 0.16 * sinf(phase1 * 4.0 * Float.pi) * smoothTimbre
+            let w2 = sinf(phase2 * 2.0 * Float.pi) + 0.16 * sinf(phase2 * 4.0 * Float.pi) * smoothTimbre
             let sub = sinf(phase5 * 2.0 * Float.pi)
 
-            let sawBlend = 0.18 + smoothTimbre * 0.28
-            let mix = tri0 * (0.52 - smoothTimbre * 0.14) + (s1 + s2) * sawBlend + sub * 0.34
-            let activeCut = min(4800.0, smoothCutoff + envCutBoost)
-            let activeRes = min(0.72, max(0.06, target.resonance + envResBoost))
+            let mix = tri0 * 0.36 + (w1 + w2) * 0.28 + sub * 0.30
+            let activeCut = min(3800.0, smoothCutoff + envCutBoost)
+            let activeRes = min(0.58, max(0.06, target.resonance + envResBoost))
             raw = svfLowpass(mix, cutoffHz: activeCut, resonance: activeRes)
-            stereoWidthBias = (s1 - s2) * 0.07
+            stereoWidthBias = (w1 - w2) * 0.07
 
         case .fmSynth:
             // Warm Electric Piano / Silky Rhodes & Soft Brass
@@ -498,17 +509,17 @@ private final class SynthVoiceDSP {
             raw = svfLowpass((p0 + p1 + p2 + p3) * 0.48 * strikeGain, cutoffHz: min(5500.0, smoothCutoff * 1.25), resonance: 0.10)
 
         case .drone:
-            // Deep Analog Sub / Acid 303 Bass with resonant ladder squelch
+            // Deep smooth warm Sub-Bass (pure sine + octave sub + soft triangle warmth, zero sawtooth)
             phase1 += dt * 0.5; if phase1 >= 1.0 { phase1 -= 1.0 }
             phase2 += dt * 0.25; if phase2 >= 1.0 { phase2 -= 1.0 }
-            let saw = (2.0 * phase0 - 1.0) - polyBLEP(t: phase0, dt: dt)
-            let sqr: Float = (phase0 < 0.5 ? 1.0 : -1.0) + polyBLEP(t: phase0, dt: dt) - polyBLEP(t: (phase0 + 0.5).truncatingRemainder(dividingBy: 1.0), dt: dt)
+            let tri = 1.0 - 4.0 * fabsf(phase0 - 0.5)
+            let fund = sinf(phase0 * 2.0 * Float.pi)
             let sub1 = sinf(phase1 * 2.0 * Float.pi)
             let sub2 = sinf(phase2 * 2.0 * Float.pi)
-            let body = saw * (0.45 + smoothTimbre * 0.25) + sqr * 0.24 + sub1 * 0.42 + sub2 * 0.24
-            let acidCut = min(6800.0, smoothCutoff * 0.85 + envCutBoost * 1.25)
-            let acidRes = min(0.84, max(0.18, target.resonance + envResBoost * 1.2))
-            raw = svfLowpass(tanhf(body * 1.1), cutoffHz: acidCut, resonance: acidRes)
+            let body = fund * 0.42 + tri * (0.18 + smoothTimbre * 0.18) + sub1 * 0.36 + sub2 * 0.20
+            let bassCut = min(2400.0, smoothCutoff * 0.75 + envCutBoost * 0.7)
+            let bassRes = min(0.55, max(0.10, target.resonance + envResBoost * 0.4))
+            raw = svfLowpass(body, cutoffHz: bassCut, resonance: bassRes)
 
         case .physicalModeling:
             let stringMask = stringSize - 1
@@ -541,6 +552,7 @@ private final class SynthVoiceDSP {
             let ringMod = sinf(phase0 * 2.0 * Float.pi)
             let mixed = pink * (1.0 - smoothTimbre * 0.25) + (pink * ringMod * 2.8) * (0.45 + smoothTimbre * 0.55)
             raw = svfLowpass(mixed, cutoffHz: smoothCutoff, resonance: min(0.88, 0.52 + smoothTimbre * 0.35))
+        }
         }
 
         let mono = raw * smoothGain
@@ -822,7 +834,8 @@ final class MultiVoiceSoundscapeDSP {
             + (v6.active && v6.gain > 0.0001 ? 1 : 0)
             + (v7.active && v7.gain > 0.0001 ? 1 : 0)
         let voiceMixGain: Float = activeVoiceCount > 1 ? 1.0 / sqrtf(Float(activeVoiceCount)) : 1.0
-        let delaySamples = max(64, min(delayBufSize - 2, Int(sampleRate * (0.31 - motion * 0.08))))
+        // Constant sample delay (never teleports with motion -> zero mechanical zipper/grinding)
+        let delaySamples = max(64, min(delayBufSize - 2, Int(sampleRate * 0.31)))
         var rmsL: Float = 0
         var rmsR: Float = 0
         let strideStep = max(1, frameCount / 64)
@@ -831,14 +844,15 @@ final class MultiVoiceSoundscapeDSP {
             var sumL: Float = 0
             var sumR: Float = 0
 
-            if v0.active { let s = voices[0].renderSample(target: v0); sumL += s.left; sumR += s.right }
-            if v1.active { let s = voices[1].renderSample(target: v1); sumL += s.left; sumR += s.right }
-            if v2.active { let s = voices[2].renderSample(target: v2); sumL += s.left; sumR += s.right }
-            if v3.active { let s = voices[3].renderSample(target: v3); sumL += s.left; sumR += s.right }
-            if v4.active { let s = voices[4].renderSample(target: v4); sumL += s.left; sumR += s.right }
-            if v5.active { let s = voices[5].renderSample(target: v5); sumL += s.left; sumR += s.right }
-            if v6.active { let s = voices[6].renderSample(target: v6); sumL += s.left; sumR += s.right }
-            if v7.active { let s = voices[7].renderSample(target: v7); sumL += s.left; sumR += s.right }
+            // Always render all voices (silent voices fast-return in renderSample) so deactivating a voice fades smoothly with zero clicks
+            do { let s = voices[0].renderSample(target: v0); sumL += s.left; sumR += s.right }
+            do { let s = voices[1].renderSample(target: v1); sumL += s.left; sumR += s.right }
+            do { let s = voices[2].renderSample(target: v2); sumL += s.left; sumR += s.right }
+            do { let s = voices[3].renderSample(target: v3); sumL += s.left; sumR += s.right }
+            do { let s = voices[4].renderSample(target: v4); sumL += s.left; sumR += s.right }
+            do { let s = voices[5].renderSample(target: v5); sumL += s.left; sumR += s.right }
+            do { let s = voices[6].renderSample(target: v6); sumL += s.left; sumR += s.right }
+            do { let s = voices[7].renderSample(target: v7); sumL += s.left; sumR += s.right }
 
             var sL = sumL * voiceMixGain
             var sR = sumR * voiceMixGain
@@ -1013,34 +1027,34 @@ final class MultiVoiceSoundscapeDSP {
                     let t2Idx = (echoWrite - echoTap2 + echoBufSize) % echoBufSize
                     let t3Idx = (echoWrite - echoTap3 + echoBufSize) % echoBufSize
 
-                    let wetL = echoBufL[t1Idx] * 0.58 + echoBufR[t2Idx] * 0.38 + echoBufL[t3Idx] * 0.24
-                    let wetR = echoBufR[t1Idx] * 0.58 + echoBufL[t2Idx] * 0.38 + echoBufR[t3Idx] * 0.24
-                    echoLpL += 0.28 * (wetL - echoLpL)
-                    echoLpR += 0.28 * (wetR - echoLpR)
+                    let wetL = echoBufL[t1Idx] * 0.42 + echoBufR[t2Idx] * 0.28 + echoBufL[t3Idx] * 0.18
+                    let wetR = echoBufR[t1Idx] * 0.42 + echoBufL[t2Idx] * 0.28 + echoBufR[t3Idx] * 0.18
+                    echoLpL += 0.18 * (wetL - echoLpL)
+                    echoLpR += 0.18 * (wetR - echoLpR)
 
-                    let echoFb = min(0.74, 0.36 + echoAmt * 0.38)
-                    echoBufL[echoWrite] = sL * 0.65 + echoLpR * echoFb * 0.85 + echoLpL * echoFb * 0.15
-                    echoBufR[echoWrite] = sR * 0.65 + echoLpL * echoFb * 0.85 + echoLpR * echoFb * 0.15
-                    sL += echoLpL * echoAmt * 0.72
-                    sR += echoLpR * echoAmt * 0.72
+                    let echoFb = min(0.62, 0.32 + echoAmt * 0.30)
+                    echoBufL[echoWrite] = tanhf(sL * 0.62 + echoLpR * echoFb * 0.85 + echoLpL * echoFb * 0.15)
+                    echoBufR[echoWrite] = tanhf(sR * 0.62 + echoLpL * echoFb * 0.85 + echoLpR * echoFb * 0.15)
+                    sL += echoLpL * echoAmt * 0.68
+                    sR += echoLpR * echoAmt * 0.68
                 } else {
                     echoBufL[echoWrite] *= 0.92
                     echoBufR[echoWrite] *= 0.92
                 }
                 echoWrite = (echoWrite + 1) % echoBufSize
 
-                // 9. Long Spacey Stereo Schroeder/Freeverb Hall Reverb
+                // 9. Dreamy Velvety Stereo Hall Reverb (warm-damped, unconditionally stable)
                 if reverbAmt > 0.001 {
-                    let wetInL = sL * 0.34
-                    let wetInR = sR * 0.34
-                    let damp: Float = 0.34
-                    let roomFB: Float = min(0.942, 0.83 + reverbAmt * 0.11)
+                    let wetInL = sL * 0.30
+                    let wetInR = sR * 0.30
+                    let damp: Float = 0.48
+                    let roomFB: Float = min(0.90, 0.78 + reverbAmt * 0.11)
 
                     @inline(__always)
                     func comb(_ x: Float, buf: inout [Float], idx: inout Int, lp: inout Float) -> Float {
                         let out = buf[idx]
                         lp = out * (1.0 - damp) + lp * damp
-                        buf[idx] = x + lp * roomFB
+                        buf[idx] = tanhf(x + lp * roomFB)
                         idx = (idx + 1) % buf.count
                         return out
                     }
@@ -1082,9 +1096,9 @@ final class MultiVoiceSoundscapeDSP {
             dcPrevInR = sR
             dcPrevOutR = dcOutR
 
-            // Master analog warmth roll-off + soft limiter + NaN/Inf guard
-            masterWarmL += 0.78 * (dcOutL - masterWarmL)
-            masterWarmR += 0.78 * (dcOutR - masterWarmR)
+            // Master silky analog warmth roll-off + soft limiter + NaN/Inf guard
+            masterWarmL += 0.58 * (dcOutL - masterWarmL)
+            masterWarmR += 0.58 * (dcOutR - masterWarmR)
             let finL = masterWarmL.isFinite ? tanhf(masterWarmL * master * 0.88) : 0
             let finR = masterWarmR.isFinite ? tanhf(masterWarmR * master * 0.88) : 0
 
