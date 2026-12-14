@@ -1030,49 +1030,48 @@ final class ExternalOutputBridge: ObservableObject {
         if oscEnabled && oscConnection == nil { reconnectOSC() }
 
         trainSweepStep = 0
+        emitTrainingSweepStep(for: rule)
+        trainSweepTimer = Timer.scheduledTimer(withTimeInterval: 0.28, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isolatedPreviewRule?.id == rule.id else { return }
+                self.emitTrainingSweepStep(for: rule)
+            }
+        }
+    }
+
+    private func emitTrainingSweepStep(for rule: MIDIMappingRule) {
         let ch = UInt8(max(0, min(15, rule.channel - 1)))
         let mpeCh = UInt8(max(1, min(15, rule.channel - 1)))
         let num = UInt8(max(0, min(127, rule.midiNumber)))
         let ccSweep: [UInt8] = [16, 48, 84, 120, 84, 48]
         let bendSweep: [Float] = [0.5, 0.78, 0.95, 0.65, 0.25, 0.5]
-
-        func emitSingleStep() {
-            let step = trainSweepStep
-            trainSweepStep &+= 1
-            let bytes: [UInt8]
-            switch rule.outputType {
-            case .disabled: return
-            case .cc:
-                bytes = [0xB0 | ch, num, ccSweep[step % ccSweep.count]]
-            case .note:
-                let on = (step % 2 == 0)
-                bytes = [on ? (0x90 | ch) : (0x80 | ch), num, on ? 100 : 0]
-            case .pitchBend:
-                bytes = Self.pitchBendBytes(value: bendSweep[step % bendSweep.count], channel: ch)
-            case .channelPressure:
-                bytes = [0xD0 | ch, ccSweep[step % ccSweep.count]]
-            case .polyAftertouch:
-                bytes = [0xA0 | ch, num, ccSweep[step % ccSweep.count]]
-            case .mpePitch:
-                bytes = Self.pitchBendBytes(value: bendSweep[step % bendSweep.count], channel: mpeCh)
-            case .mpePressure:
-                bytes = [0xD0 | mpeCh, ccSweep[step % ccSweep.count]]
-            case .mpeTimbre:
-                bytes = [0xB0 | mpeCh, 74, ccSweep[step % ccSweep.count]]
-            case .programChange:
-                bytes = [0xC0 | ch, num]
-            }
-            if midiEnabled || midiDestinationCount > 0 { sendMIDIBatch([bytes]) }
-            if oscEnabled && oscFormat == .surgeXT { mirrorMIDIToSurgeOSC(bytes) }
+        let step = trainSweepStep
+        trainSweepStep &+= 1
+        let bytes: [UInt8]
+        switch rule.outputType {
+        case .disabled: return
+        case .cc:
+            bytes = [0xB0 | ch, num, ccSweep[step % ccSweep.count]]
+        case .note:
+            let on = (step % 2 == 0)
+            bytes = [on ? (0x90 | ch) : (0x80 | ch), num, on ? 100 : 0]
+        case .pitchBend:
+            bytes = Self.pitchBendBytes(value: bendSweep[step % bendSweep.count], channel: ch)
+        case .channelPressure:
+            bytes = [0xD0 | ch, ccSweep[step % ccSweep.count]]
+        case .polyAftertouch:
+            bytes = [0xA0 | ch, num, ccSweep[step % ccSweep.count]]
+        case .mpePitch:
+            bytes = Self.pitchBendBytes(value: bendSweep[step % bendSweep.count], channel: mpeCh)
+        case .mpePressure:
+            bytes = [0xD0 | mpeCh, ccSweep[step % ccSweep.count]]
+        case .mpeTimbre:
+            bytes = [0xB0 | mpeCh, 74, ccSweep[step % ccSweep.count]]
+        case .programChange:
+            bytes = [0xC0 | ch, num]
         }
-
-        emitSingleStep()
-        trainSweepTimer = Timer.scheduledTimer(withTimeInterval: 0.28, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isolatedPreviewRule?.id == rule.id else { return }
-                emitSingleStep()
-            }
-        }
+        if midiEnabled || midiDestinationCount > 0 { sendMIDIBatch([bytes]) }
+        if oscEnabled && oscFormat == .surgeXT { mirrorMIDIToSurgeOSC(bytes) }
     }
 
     func stopTrainingSweep() {

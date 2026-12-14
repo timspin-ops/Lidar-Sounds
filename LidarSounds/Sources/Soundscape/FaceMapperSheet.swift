@@ -969,7 +969,6 @@ private struct GestureDetailMapperView: View {
             syncLiveSolo()
         }
         .onDisappear {
-            trainingSource = nil
             output.stopTrainingSweep()
         }
     }
