@@ -1069,6 +1069,42 @@ struct SpatialSoundscapeView: View {
             }
 
             Spacer(minLength: 2)
+
+            Button {
+                showHeartClockSheet = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(heartClock.beatFlash ? .red : (heartClock.isRunning ? .pink : .white.opacity(0.6)))
+                        .scaleEffect(heartClock.beatFlash ? 1.22 : 1.0)
+                        .animation(.easeOut(duration: 0.08), value: heartClock.beatFlash)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(heartClock.isRunning ? "\(Int(heartClock.effectiveBPM.rounded()))" : "HR")
+                            .font(.system(size: 11, weight: .black, design: .monospaced))
+                            .foregroundStyle(heartClock.isRunning ? .white : .white.opacity(0.75))
+                        if heartClock.isRunning {
+                            Text(heartClock.trackingState == .holdFreewheel ? "HOLD" : "BPM")
+                                .font(.system(size: 7, weight: .black, design: .monospaced))
+                                .foregroundStyle(heartClock.trackingState == .holdFreewheel ? .yellow : .mint)
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 38)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(
+                            heartClock.isRunning
+                                ? (heartClock.trackingState == .holdFreewheel ? Color.yellow.opacity(0.65) : Color.pink.opacity(0.65))
+                                : Color.white.opacity(0.16),
+                            lineWidth: 0.9
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+
             VStack(alignment: .trailing, spacing: 2) {
                 Text("LIVE NOTE")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
