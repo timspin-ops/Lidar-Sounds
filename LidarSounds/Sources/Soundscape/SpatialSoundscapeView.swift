@@ -1647,6 +1647,46 @@ struct SpatialSoundscapeView: View {
                 Spacer(minLength: 0)
             }
 
+            HStack(spacing: 6) {
+                Button {
+                    engine.harmonyEnabled.toggle()
+                } label: {
+                    Label(engine.harmonyEnabled ? "CHORD ON" : "SINGLE NOTE", systemImage: "music.note.list")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(engine.harmonyEnabled ? Color.cyan : Color.white.opacity(0.09), in: Capsule())
+                        .foregroundStyle(engine.harmonyEnabled ? .black : .white)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    engine.scale = .major
+                } label: {
+                    Text("MAJOR")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(engine.scale == .major ? Color.mint : Color.white.opacity(0.09), in: Capsule())
+                        .foregroundStyle(engine.scale == .major ? .black : .white)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    engine.scale = .minor
+                } label: {
+                    Text("MINOR")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(engine.scale == .minor ? Color.purple : Color.white.opacity(0.09), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 0)
+            }
+
             if engine.mode == .dualHandTheremin {
                 handChannelMixerSection
             } else if engine.mode == .theremin || engine.mode == .expression {
@@ -1956,13 +1996,19 @@ struct SpatialSoundscapeView: View {
 
     private var magicArpeggiatorSection: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Toggle("MAGIC EDM ARPEGGIATOR", isOn: Binding(
+            Toggle("ARPEGGIATOR", isOn: Binding(
                 get: { engine.arpeggiator.enabled },
                 set: { value in engine.updateArpeggiator { $0.enabled = value } }
             ))
                 .font(.system(size: 10, weight: .black, design: .monospaced))
                 .tint(.mint)
             if engine.arpeggiator.enabled {
+                Toggle("Magic Arpeggiator (Blend Sounds)", isOn: Binding(
+                    get: { engine.arpeggiator.interplayEnabled },
+                    set: { value in engine.updateArpeggiator { $0.interplayEnabled = value } }
+                ))
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .tint(.cyan)
                 HStack(spacing: 8) {
                     SelectionListButton(
                         title: "Magic arp pattern",

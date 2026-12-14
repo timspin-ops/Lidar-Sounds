@@ -108,6 +108,7 @@ struct FaceMapperSheet: View {
                         } else {
                             interactiveFaceCard
                             branchingOptionsCard
+                            synthHandGesturesCard
                         }
                     }
                     .padding(16)
@@ -428,9 +429,83 @@ struct FaceMapperSheet: View {
 
     private func controlsForRegion(_ region: FaceRegion) -> [TrackingSourceID] {
         if isSynthOnly {
-            return region.availableControls.filter { Self.expressionControl(for: $0) != nil }
+            switch region {
+            case .brows: return [.eyebrowRaiseLeft, .eyebrowRaiseRight]
+            case .eyes: return [.eyeOpenLeft, .eyeOpenRight]
+            case .head: return [.headRoll]
+            case .cheeks: return [.smile, .frown]
+            case .mouth: return [.mouthOpen, .smile, .frown]
+            case .nose: return []
+            }
         }
         return region.availableControls
+    }
+
+    private var synthHandGesturesCard: some View {
+        let targets: [GestureEffectTarget] = [.off, .filterCutoff, .resonance, .pitch, .echo, .reverb, .volume, .arpSpeed]
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("HAND GESTURES (THEREMIN & FACE)")
+                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .foregroundStyle(.mint)
+
+            handTargetRow(
+                title: "Fist / Fingers (\(engine.handSnapshot.primaryHand.fingerCount))",
+                current: engine.gestureMapping.fingerCountTarget,
+                options: targets
+            ) { engine.gestureMapping.fingerCountTarget = $0 }
+
+            handTargetRow(
+                title: "Hand Size",
+                current: engine.gestureMapping.handSizeTarget,
+                options: targets
+            ) { engine.gestureMapping.handSizeTarget = $0 }
+
+            handTargetRow(
+                title: "Two-Hand Spread",
+                current: engine.gestureMapping.twoHandSpreadTarget,
+                options: targets
+            ) { engine.gestureMapping.twoHandSpreadTarget = $0 }
+        }
+        .padding(12)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.mint.opacity(0.24), lineWidth: 0.8))
+    }
+
+    private func handTargetRow(
+        title: String,
+        current: GestureEffectTarget,
+        options: [GestureEffectTarget],
+        onSelect: @escaping (GestureEffectTarget) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Spacer()
+                Text(current.rawValue)
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(current == .off ? .white.opacity(0.45) : .mint)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(options) { t in
+                        let active = current == t
+                        Button {
+                            onSelect(t)
+                        } label: {
+                            Text(t.rawValue)
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(active ? Color.mint : Color.white.opacity(0.08), in: Capsule())
+                                .foregroundStyle(active ? .black : .white)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Branching Gesture Options (Tap Any Branch -> Dedicated Mapping & Calibration Screen)
@@ -1386,12 +1461,16 @@ private struct GestureDetailMapperView: View {
 // MARK: - 1-Row-Per-Gesture MIDI Table (Live Value + Draggable Max Cap + Message + Channel + Train + Live Msg)
 
 private struct MIDIRowTableSection: View {
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ObservedObject var engine: SpatialSoundscapeEngine
     @ObservedObject var output: ExternalOutputBridge
 
     @State private var trainingSource: TrackingSourceID? = nil
     @State private var messageSheetSource: TrackingSourceID? = nil
     @State private var channelSheetSource: TrackingSourceID? = nil
+    @State private var showDialsMode: Bool = false
+    @State private var showAddControlSheet: Bool = false
+    @State private var showSetupsSheet: Bool = false
 
     private static let allRowSources: [TrackingSourceID] = [
         .mouthOpen, .smile, .frown,
@@ -1403,12 +1482,46 @@ private struct MIDIRowTableSection: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("GESTURE MIDI MATRIX")
-                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                    .foregroundStyle(.cyan)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) { showDialsMode.toggle() }
+                } label: {
+                    Label(showDialsMode ? "DIALS ON" : "DIALS", systemImage: "dial.medium.fill")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(showDialsMode ? Color.cyan : Color.white.opacity(0.10), in: Capsule())
+                        .foregroundStyle(showDialsMode ? .black : .white)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showAddControlSheet = true
+                } label: {
+                    Label("+ CONTROL", systemImage: "plus.circle.fill")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color.mint.opacity(0.24), in: Capsule())
+                        .foregroundStyle(.mint)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showSetupsSheet = true
+                } label: {
+                    Label("SETUPS", systemImage: "folder.fill")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.10), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+
                 Spacer()
+
                 if trainingSource != nil {
                     Button("EXIT TRAIN") {
                         trainingSource = nil
@@ -1416,13 +1529,9 @@ private struct MIDIRowTableSection: View {
                     }
                     .font(.system(size: 9, weight: .black, design: .monospaced))
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 5)
                     .background(Color.yellow, in: Capsule())
                     .foregroundStyle(.black)
-                } else {
-                    Text("DRAG BAR = MAX OUTPUT CAP")
-                        .font(.system(size: 8, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.55))
                 }
             }
 
@@ -1436,16 +1545,30 @@ private struct MIDIRowTableSection: View {
                     .background(Color.yellow.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            ForEach(Self.allRowSources) { src in
-                gestureMIDIRow(for: src)
+            if showDialsMode {
+                liveSynthDialsBoard
+            } else {
+                ForEach(Self.allRowSources) { src in
+                    gestureMIDIRow(for: src)
+                }
             }
 
             HStack(spacing: 10) {
-                Button("Reset Starter MIDI") {
+                Button("Reset to 1 Starter") {
                     trainingSource = nil
                     output.isolatedPreviewRule = nil
                     output.clearAllRules()
-                    output.loadStarterFaceRules()
+                    output.addRule(MIDIMappingRule(
+                        source: .mouthOpen,
+                        outputType: .note,
+                        channel: 1,
+                        midiNumber: 48,
+                        noteHigh: 72,
+                        noteContinuous: true,
+                        noteVelocity: 100,
+                        noteScale: .pentatonic,
+                        triggerThreshold: 0.12
+                    ))
                 }
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundStyle(.cyan)
@@ -1458,6 +1581,21 @@ private struct MIDIRowTableSection: View {
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
             }
             .padding(.top, 6)
+        }
+        .sheet(isPresented: $showAddControlSheet) {
+            MIDIAddControlSheet(
+                onAdd: { newRule in
+                    output.updateRule(newRule)
+                    showAddControlSheet = false
+                }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showSetupsSheet) {
+            MIDISetupsSheet(output: output)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .sheet(item: $messageSheetSource) { src in
             MIDIMessagePickerSheet(
@@ -1637,6 +1775,118 @@ private struct MIDIRowTableSection: View {
         )
     }
 
+    private var liveSynthDialsBoard: some View {
+        let activeRules = output.rules.filter { $0.enabled && $0.outputType != .disabled }
+        let colCount = verticalSizeClass == .compact ? 4 : 2
+        let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: colCount)
+
+        return Group {
+            if activeRules.isEmpty {
+                VStack(spacing: 8) {
+                    Text("No active MIDI controls yet.")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.75))
+                    Text("Tap + CONTROL above to add a Filter Cutoff, Resonance, Pitch, or Custom Channel/CC dial.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(20)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            } else {
+                LazyVGrid(columns: cols, spacing: 10) {
+                    ForEach(activeRules) { rule in
+                        synthDialCard(for: rule)
+                    }
+                }
+            }
+        }
+    }
+
+    private func synthDialCard(for rule: MIDIMappingRule) -> some View {
+        let liveNorm = FaceMapperSheet.normalizedLiveValue(
+            for: rule.source,
+            expr: engine.expressionState,
+            latest: output.latestTrackingValues
+        )
+        let capped = max(Float(0), min(Float(1), liveNorm * rule.maxValue))
+        let isTraining = trainingSource == rule.source
+        let liveMsg = output.liveRuleMessages[rule.source] ?? compactShortRule(rule)
+        let ringColor: Color = isTraining ? .yellow : .cyan
+
+        return VStack(spacing: 7) {
+            Text(compactShortRule(rule).uppercased())
+                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .foregroundStyle(ringColor)
+                .lineLimit(1)
+
+            ZStack {
+                Circle()
+                    .trim(from: 0.15, to: 0.85)
+                    .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .rotationEffect(.degrees(90))
+                Circle()
+                    .trim(from: 0.15, to: 0.15 + 0.70 * CGFloat(capped))
+                    .stroke(ringColor, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .rotationEffect(.degrees(90))
+                VStack(spacing: 1) {
+                    Text("\(Int((capped * 127).rounded()))")
+                        .font(.system(size: 16, weight: .black, design: .monospaced))
+                        .foregroundStyle(.white)
+                    Text("Ch\(rule.channel)")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            .frame(width: 76, height: 76)
+
+            Text(rule.source.displayName)
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.82))
+                .lineLimit(1)
+
+            Text(liveMsg)
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(.mint)
+                .lineLimit(1)
+
+            HStack(spacing: 6) {
+                Button {
+                    toggleTrain(for: rule.source, rule: rule)
+                } label: {
+                    Text(isTraining ? "TRAIN ●" : "TRAIN")
+                        .font(.system(size: 8, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(isTraining ? Color.yellow : Color.mint.opacity(0.20), in: Capsule())
+                        .foregroundStyle(isTraining ? .black : .mint)
+                }
+                .buttonStyle(.plain)
+
+                Button(role: .destructive) {
+                    if trainingSource == rule.source {
+                        trainingSource = nil
+                        output.isolatedPreviewRule = nil
+                    }
+                    output.deleteRule(id: rule.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.red.opacity(0.85))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(isTraining ? Color.yellow : Color.cyan.opacity(0.28), lineWidth: isTraining ? 1.6 : 0.9)
+        )
+    }
+
     private func toggleTrain(for src: TrackingSourceID, rule: MIDIMappingRule) {
         if trainingSource == src {
             trainingSource = nil
@@ -1803,6 +2053,212 @@ private struct MIDIChannelPickerSheet: View {
             .background(Color(red: 0.02, green: 0.025, blue: 0.055))
             .navigationTitle("\(source.displayName) Channel")
             .navigationBarTitleDisplayMode(.inline)
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct MIDIAddControlSheet: View {
+    @State private var selectedSource: TrackingSourceID = .mouthOpen
+    @State private var outputType: MIDIOutputType = .cc
+    @State private var channel: Int = 1
+    @State private var midiNumber: Int = 74
+    @State private var noteContinuous: Bool = true
+    let onAdd: (MIDIMappingRule) -> Void
+
+    private struct CtrlPreset: Identifiable {
+        let id: String
+        let title: String
+        let type: MIDIOutputType
+        let num: Int
+        let cont: Bool
+    }
+
+    private static let presets: [CtrlPreset] = [
+        CtrlPreset(id: "c74", title: "Filter Cutoff (CC 74)", type: .cc, num: 74, cont: false),
+        CtrlPreset(id: "c71", title: "Resonance (CC 71)", type: .cc, num: 71, cont: false),
+        CtrlPreset(id: "note", title: "Play Notes (Scale)", type: .note, num: 48, cont: true),
+        CtrlPreset(id: "pb", title: "Pitch Bend", type: .pitchBend, num: 0, cont: false),
+        CtrlPreset(id: "c1", title: "Mod Wheel (CC 1)", type: .cc, num: 1, cont: false),
+        CtrlPreset(id: "c11", title: "Expression (CC 11)", type: .cc, num: 11, cont: false),
+        CtrlPreset(id: "c7", title: "Volume (CC 7)", type: .cc, num: 7, cont: false),
+        CtrlPreset(id: "c91", title: "Reverb (CC 91)", type: .cc, num: 91, cont: false)
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("1. PICK SYNTH CONTROL (OR CUSTOM CH / CC)")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .foregroundStyle(.cyan)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                        ForEach(Self.presets) { p in
+                            let active = (outputType == p.type && (p.type != .cc || midiNumber == p.num))
+                            Button {
+                                outputType = p.type
+                                midiNumber = p.num
+                                noteContinuous = p.cont
+                            } label: {
+                                Text(p.title)
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                                    .background(active ? Color.cyan : Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+                                    .foregroundStyle(active ? .black : .white)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Stepper("Channel: Ch \(channel)", value: $channel, in: 1...16)
+                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        if outputType == .cc {
+                            Stepper("CC Number: CC \(midiNumber)", value: $midiNumber, in: 0...127)
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        }
+                    }
+                    .padding(11)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+
+                    Text("2. DRIVEN BY WHICH GESTURE?")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .foregroundStyle(.mint)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                        ForEach(TrackingSourceID.allCases) { src in
+                            let active = selectedSource == src
+                            Button {
+                                selectedSource = src
+                            } label: {
+                                Text(src.displayName)
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(active ? Color.mint : Color.white.opacity(0.08), in: Capsule())
+                                    .foregroundStyle(active ? .black : .white)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Button {
+                        let rule = MIDIMappingRule(
+                            enabled: true,
+                            source: selectedSource,
+                            outputType: outputType,
+                            channel: channel,
+                            midiNumber: midiNumber,
+                            noteHigh: 72,
+                            noteContinuous: noteContinuous,
+                            noteVelocity: 100,
+                            noteScale: .pentatonic,
+                            triggerThreshold: 0.15
+                        )
+                        onAdd(rule)
+                    } label: {
+                        Text("ADD CONTROL TO SETUP")
+                            .font(.system(size: 12, weight: .black, design: .monospaced))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Color.cyan, in: Capsule())
+                            .foregroundStyle(.black)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(16)
+            }
+            .background(Color(red: 0.02, green: 0.025, blue: 0.055))
+            .navigationTitle("Add MIDI Control")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct MIDISetupsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var output: ExternalOutputBridge
+    @State private var setupName: String = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    TextField("Setup name (e.g. Surge Bass)", text: $setupName)
+                        .font(.system(size: 12, design: .monospaced))
+                        .padding(10)
+                        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+                    Button("SAVE") {
+                        output.saveSetup(named: setupName)
+                        setupName = ""
+                    }
+                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color.cyan, in: Capsule())
+                    .foregroundStyle(.black)
+                    .disabled(setupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                if output.savedSetups.isEmpty {
+                    Text("No saved setups yet. Name your current MIDI controls above and tap SAVE.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.6))
+                } else {
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            ForEach(output.savedSetups) { preset in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(preset.name)
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundStyle(.white)
+                                        Text("\(preset.rules.count) control(s)")
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(.white.opacity(0.6))
+                                    }
+                                    Spacer()
+                                    Button("LOAD") {
+                                        output.loadSetup(preset)
+                                        dismiss()
+                                    }
+                                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Color.mint.opacity(0.24), in: Capsule())
+                                    .foregroundStyle(.mint)
+
+                                    Button(role: .destructive) {
+                                        output.deleteSetup(id: preset.id)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.red)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(11)
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                            }
+                        }
+                    }
+                }
+                Spacer()
+            }
+            .padding(16)
+            .background(Color(red: 0.02, green: 0.025, blue: 0.055))
+            .navigationTitle("MIDI Setups")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
         }
         .preferredColorScheme(.dark)
     }

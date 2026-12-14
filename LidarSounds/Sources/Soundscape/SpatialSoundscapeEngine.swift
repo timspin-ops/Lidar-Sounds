@@ -1191,15 +1191,32 @@ enum SoundscapeMappingBuilder {
                     mod: &mod,
                     routedChanges: &routedGestureChanges
                 )
-                let browControl: ExpressionControl = activeExpr.leftBrowRaise >= activeExpr.rightBrowRaise ? .leftBrow : .rightBrow
                 applyRoutedGestureTarget(
-                    config.gestureMapping.browRaiseTarget,
-                    value: brow,
-                    control: browControl,
+                    config.gestureMapping.effectiveLeftBrowTarget(),
+                    value: activeExpr.leftBrowRaise,
+                    control: .leftBrow,
                     mapping: config.gestureMapping,
                     mod: &mod,
                     routedChanges: &routedGestureChanges
                 )
+                applyRoutedGestureTarget(
+                    config.gestureMapping.effectiveRightBrowTarget(),
+                    value: activeExpr.rightBrowRaise,
+                    control: .rightBrow,
+                    mapping: config.gestureMapping,
+                    mod: &mod,
+                    routedChanges: &routedGestureChanges
+                )
+                // If hands enter Face mode, blend hand fingers & height directly into synth expression
+                if hands.handCount > 0 && hands.primaryHand.detected {
+                    let fingerNorm = Float(hands.primaryHand.fingerCount) / 5.0
+                    applyGestureTarget(config.gestureMapping.fingerCountTarget, value: fingerNorm, mod: &mod)
+                    applyGestureTarget(config.gestureMapping.handSizeTarget, value: hands.primaryHand.handSize, mod: &mod)
+                    if hands.handCount >= 2 {
+                        applyGestureTarget(config.gestureMapping.twoHandSpreadTarget, value: hands.twoHandSpread, mod: &mod)
+                    }
+                    mod.gain = max(mod.gain, min(1.0, 0.35 + hands.primaryHand.heightNormalized * 0.55))
+                }
                 let tiltControl: ExpressionControl = activeExpr.headTilt < 0 ? .headTiltLeft : .headTiltRight
                 applyRoutedGestureTarget(
                     config.gestureMapping.headTiltTarget,
@@ -1736,7 +1753,7 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
     @Published var lastSwishDirection: Float = 0
     @Published var tinyMovementBoost: Float = 2.0 { didSet { syncTinyBoost() } }
     @Published var motionSmoothing: Float = 0.84 { didSet { syncConfigSnapshot() } }
-    @Published var trackingSmoothing: Float = 0.68 {
+    @Published var trackingSmoothing: Float = 0.78 {
         didSet {
             bridge.expressionTracker.setSmoothingRetention(trackingSmoothing)
             syncConfigSnapshot()

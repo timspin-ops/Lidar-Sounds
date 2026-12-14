@@ -405,7 +405,8 @@ enum ArpeggiatorEngine {
 
         // Build multi-octave melodic ladder (root, 3rd, 5th, 7th, 9th, 11th across 1...3 octaves)
         let octSpan = max(1, min(3, config.octaveSpan))
-        let baseOct = voiceIndex == 0 ? 2 : 3
+        // Lower, lush octave range (baseOct = 2) so arpeggios stay warm & full, never piercing
+        let baseOct = voiceIndex == 0 ? 2 : (voiceIndex == 1 ? 2 : 3)
         let count = max(1, chord.chordIntervals.count)
         var notes: [Float] = []
         notes.reserveCapacity(18)
@@ -1075,13 +1076,13 @@ struct GestureMappingConfig: Equatable, Sendable {
     var handSizeTarget: GestureEffectTarget = .off
     var twoHandSpreadTarget: GestureEffectTarget = .off
 
-    // Face gesture mappings (no duplicate default targets; eyes & brows independently assignable)
-    var mouthOpenTarget: GestureEffectTarget = .filterCutoff
-    var smileTarget: GestureEffectTarget = .echo
-    var frownTarget: GestureEffectTarget = .reverb
-    var browRaiseTarget: GestureEffectTarget = .resonance
-    var leftBrowTarget: GestureEffectTarget? = nil
-    var rightBrowTarget: GestureEffectTarget? = nil
+    // Face gesture mappings (unique defaults: Frown=Cutoff, Smile=Resonance, Brows=Echo/Reverb, Mouth=Pitch/Arp Root)
+    var mouthOpenTarget: GestureEffectTarget = .pitch
+    var smileTarget: GestureEffectTarget = .resonance
+    var frownTarget: GestureEffectTarget = .filterCutoff
+    var browRaiseTarget: GestureEffectTarget = .echo
+    var leftBrowTarget: GestureEffectTarget? = .echo
+    var rightBrowTarget: GestureEffectTarget? = .reverb
     var headTiltTarget: GestureEffectTarget = .vibrato
     var eyeOpennessTarget: GestureEffectTarget = .pitch
     var leftEyeTarget: GestureEffectTarget? = nil

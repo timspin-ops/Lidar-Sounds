@@ -437,12 +437,19 @@ struct MIDIOutputReadout: Identifiable, Equatable, Sendable {
     let value: String
 }
 
+struct MIDISetupPreset: Identifiable, Codable, Equatable, Sendable {
+    var id: UUID = UUID()
+    var name: String
+    var rules: [MIDIMappingRule]
+}
+
 /// Layer 2 & Transport Bridge: converts pure Layer 1 tracking telemetry into
 /// standards-compliant CoreMIDI / BLE MIDI messages and deadband/rate-limited UDP OSC.
 @MainActor
 final class ExternalOutputBridge: ObservableObject {
     private static let rulesStorageKey = "auralis.midiRules.v2"
-    private static let rulesInitializedKey = "auralis.midiRules.initialized.v3"
+    private static let rulesInitializedKey = "auralis.midiRules.initialized.v4"
+    private static let savedSetupsStorageKey = "auralis.midiSetups.v1"
     private static let oscHostKey = "auralis.oscHost.v1"
     private static let oscPortKey = "auralis.oscPort.v1"
     private static let oscFormatKey = "auralis.oscFormat.v1"
@@ -536,9 +543,13 @@ final class ExternalOutputBridge: ObservableObject {
     @Published var bleAdvertisingActive: Bool = false
     @Published var oscStatus: String = "Idle"
 
-    /// User-defined unlimited MIDI mapping rules. Empty by default — zero forced presets.
+    /// User-defined unlimited MIDI mapping rules. Starts with 1 clean rule (Mouth Size -> Play Notes Ch 1).
     @Published var rules: [MIDIMappingRule] = ExternalOutputBridge.loadSavedRules() {
         didSet { persistRules() }
+    }
+
+    @Published var savedSetups: [MIDISetupPreset] = ExternalOutputBridge.loadSavedSetups() {
+        didSet { persistSetups() }
     }
 
     // Legacy compatibility fields (still exposed for older controls/tests)
@@ -606,15 +617,55 @@ final class ExternalOutputBridge: ObservableObject {
         }
         UserDefaults.standard.set(true, forKey: rulesInitializedKey)
         let defaults: [MIDIMappingRule] = [
-            MIDIMappingRule(source: .mouthOpen, outputType: .cc, channel: 1, midiNumber: 74, curve: .exponential),
-            MIDIMappingRule(source: .eyebrowRaise, outputType: .cc, channel: 1, midiNumber: 71, curve: .linear),
-            MIDIMappingRule(source: .smile, outputType: .cc, channel: 1, midiNumber: 11, curve: .linear),
-            MIDIMappingRule(source: .headPitch, outputType: .note, channel: 1, midiNumber: 48, noteHigh: 72, noteContinuous: true, noteVelocity: 100, noteScale: .pentatonic, triggerThreshold: 0.15)
+            MIDIMappingRule(
+                source: .mouthOpen,
+                outputType: .note,
+                channel: 1,
+                midiNumber: 48,
+                noteHigh: 72,
+                noteContinuous: true,
+                noteVelocity: 100,
+                noteScale: .pentatonic,
+                triggerThreshold: 0.12
+            )
         ]
         if let data = try? JSONEncoder().encode(defaults) {
             UserDefaults.standard.set(data, forKey: rulesStorageKey)
         }
         return defaults
+    }
+
+    private static func loadSavedSetups() -> [MIDISetupPreset] {
+        guard let data = UserDefaults.standard.data(forKey: savedSetupsStorageKey),
+              let decoded = try? JSONDecoder().decode([MIDISetupPreset].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    private func persistSetups() {
+        if let data = try? JSONEncoder().encode(savedSetups) {
+            UserDefaults.standard.set(data, forKey: Self.savedSetupsStorageKey)
+        }
+    }
+
+    func saveSetup(named name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let idx = savedSetups.firstIndex(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            savedSetups[idx].rules = rules
+        } else {
+            savedSetups.append(MIDISetupPreset(name: trimmed, rules: rules))
+        }
+    }
+
+    func loadSetup(_ preset: MIDISetupPreset) {
+        allNotesOff()
+        rules = preset.rules
+    }
+
+    func deleteSetup(id: UUID) {
+        savedSetups.removeAll { $0.id == id }
     }
 
     private func persistRules() {
