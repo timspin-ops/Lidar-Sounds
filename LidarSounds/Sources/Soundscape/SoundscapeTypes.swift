@@ -394,7 +394,9 @@ enum ArpeggiatorEngine {
         motionMod: Float = 0,
         expressionMod: Float = 0
     ) -> ArpStepEvaluation {
-        let bpm = max(65.0, min(195.0, config.bpm * (1.0 + max(0, min(1, expressionMod)) * 0.16)))
+        // Keep BPM strictly locked to config.bpm so face/expression movement never
+        // multiplies session timestamp and causes chaotic step jumps or resets.
+        let bpm = max(55.0, min(195.0, config.bpm))
         let stepsPerSec = Double(bpm / 60.0) * 4.0 // true 16th-note EDM clock
         let phaseOffset = interplay ? Double(voiceIndex) * 0.5 : 0.0
         let rawStepPos = max(0.0, timestamp * stepsPerSec + phaseOffset)

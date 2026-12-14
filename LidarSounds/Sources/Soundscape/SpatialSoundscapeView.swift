@@ -1768,36 +1768,6 @@ struct SpatialSoundscapeView: View {
                         .foregroundStyle(.mint)
                 }
                 .buttonStyle(.plain)
-                Toggle("ARP", isOn: voice.arpeggiatorEnabled)
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .tint(.mint)
-                    .fixedSize()
-                Toggle("MAGIC", isOn: voice.magicArpeggiatorEnabled)
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .tint(.purple)
-                    .fixedSize()
-            }
-
-            if voice.wrappedValue.arpeggiatorEnabled {
-                HStack(spacing: 6) {
-                    SelectionListButton(
-                        title: "Arpeggiator pattern",
-                        selection: voice.arpeggiatorPattern,
-                        options: ArpPattern.allCases,
-                        displayName: \.rawValue
-                    ) {
-                        compactSelectorLabel(
-                            title: "PATTERN",
-                            value: voice.wrappedValue.arpeggiatorPattern.rawValue,
-                            tint: .mint
-                        )
-                    }
-                    Slider(value: voice.arpeggiatorBPM, in: 55...190)
-                        .tint(.mint)
-                    Text("\(Int(voice.wrappedValue.arpeggiatorBPM))")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.mint)
-                }
             }
 
             if engine.mode == .expression {
@@ -1906,39 +1876,10 @@ struct SpatialSoundscapeView: View {
                         .foregroundStyle(.mint)
                 }
                 .buttonStyle(.plain)
-                Toggle("ARP", isOn: channel.arpeggiatorEnabled)
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .tint(.mint)
-                    .fixedSize()
-                Toggle("MAGIC", isOn: channel.magicArpeggiatorEnabled)
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .tint(.purple)
-                    .fixedSize()
                 Text("\(Int(channel.wrappedValue.volume * 100))%")
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .foregroundStyle(.cyan)
                     .frame(width: 30, alignment: .trailing)
-            }
-            if channel.wrappedValue.arpeggiatorEnabled {
-                HStack(spacing: 7) {
-                    SelectionListButton(
-                        title: "Arpeggiator pattern",
-                        selection: channel.arpeggiatorPattern,
-                        options: ArpPattern.allCases,
-                        displayName: \.rawValue
-                    ) {
-                        compactSelectorLabel(
-                            title: "ARP PATTERN",
-                            value: channel.wrappedValue.arpeggiatorPattern.rawValue,
-                            tint: .mint
-                        )
-                    }
-                    Slider(value: channel.arpeggiatorBPM, in: 55...190)
-                        .tint(.mint)
-                    Text("\(Int(channel.wrappedValue.arpeggiatorBPM))")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.mint)
-                }
             }
             HStack(spacing: 6) {
                 SelectionListButton(
@@ -2009,24 +1950,16 @@ struct SpatialSoundscapeView: View {
                 ))
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .tint(.cyan)
-                HStack(spacing: 8) {
-                    SelectionListButton(
-                        title: "Magic arp pattern",
-                        selection: Binding(
-                            get: { engine.arpeggiator.pattern },
-                            set: { pattern in engine.updateArpeggiator { $0.pattern = pattern } }
-                        ),
-                        options: ArpPattern.allCases,
-                        displayName: \.rawValue
-                    ) {
-                        compactSelectorLabel(title: "PATTERN", value: engine.arpeggiator.pattern.rawValue, tint: .mint)
-                    }
-                    Toggle("INTERPLAY", isOn: Binding(
-                        get: { engine.arpeggiator.interplayEnabled },
-                        set: { value in engine.updateArpeggiator { $0.interplayEnabled = value } }
-                    ))
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .tint(.mint)
+                SelectionListButton(
+                    title: "Arpeggiator pattern",
+                    selection: Binding(
+                        get: { engine.arpeggiator.pattern },
+                        set: { pattern in engine.updateArpeggiator { $0.pattern = pattern } }
+                    ),
+                    options: ArpPattern.allCases,
+                    displayName: \.rawValue
+                ) {
+                    compactSelectorLabel(title: "PATTERN", value: engine.arpeggiator.pattern.rawValue, tint: .mint)
                 }
 
                 HStack(spacing: 8) {
@@ -2537,81 +2470,6 @@ struct SpatialSoundscapeView: View {
                 Toggle("Brief hold on tracking loss (0.75 s)", isOn: $engine.holdHandWhenLost)
                     .font(.system(size: 10, weight: .semibold))
                     .tint(.mint)
-            }
-
-            Divider().background(Color.white.opacity(0.14))
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Toggle("ARPEGGIATOR + SWEEP FILTER", isOn: $engine.arpeggiator.enabled)
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.mint)
-                        .tint(.mint)
-                }
-
-                if engine.arpeggiator.enabled {
-                    Text("Arpeggiator plays locally and sends each step as a MIDI note.")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.72))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Toggle("VOICE INTERPLAY", isOn: $engine.arpeggiator.interplayEnabled)
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .tint(.mint)
-                    if engine.arpeggiator.interplayEnabled {
-                        Text("Enabled hand channels and synth voices use distinct, staggered chord patterns.")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.65))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack(spacing: 8) {
-                        SelectionListButton(
-                            title: "Arpeggiator pattern",
-                            selection: $engine.arpeggiator.pattern,
-                            options: ArpPattern.allCases,
-                            displayName: \.rawValue
-                        ) {
-                            compactSelectorLabel(
-                                title: "PATTERN",
-                                value: engine.arpeggiator.pattern.rawValue,
-                                tint: .mint
-                            )
-                        }
-
-                        Spacer()
-
-                        SelectionListButton(
-                            title: "Arpeggiator sound",
-                            selection: $engine.arpeggiator.engine,
-                            options: SynthEngineType.allCases,
-                            displayName: \.shortName
-                        ) {
-                            compactSelectorLabel(
-                                title: "SOUND",
-                                value: engine.arpeggiator.engine.shortName,
-                                tint: .cyan
-                            )
-                        }
-                    }
-
-                    labeledSlider(
-                        title: "ARP TEMPO",
-                        value: $engine.arpeggiator.bpm,
-                        range: 65...170,
-                        display: "\(Int(engine.arpeggiator.bpm.rounded())) BPM"
-                    )
-                    labeledSlider(
-                        title: "FILTER SWEEP RATE",
-                        value: $engine.arpeggiator.filterSweepRateHz,
-                        range: 0.05...1.80,
-                        display: String(format: "%.2f Hz", engine.arpeggiator.filterSweepRateHz)
-                    )
-                    labeledSlider(
-                        title: "FILTER RESONANCE",
-                        value: $engine.arpeggiator.filterResonance,
-                        range: 0.10...0.85,
-                        display: "\(Int((engine.arpeggiator.filterResonance * 100).rounded()))%"
-                    )
-                }
             }
         }
     }
