@@ -318,8 +318,8 @@ private final class SynthVoiceDSP {
             triggerStrike(strength: target.impulseStrength)
         }
 
-        // Smooth parameters per sample (portamento glide & lush ambient release tail)
-        let glide = max(0.0001, min(0.01, target.pitchGlideRate))
+        // Smooth parameters per sample (1.0 = instant crisp arpeggio snap; <0.01 = portamento glide)
+        let glide = max(0.0001, min(1.0, target.pitchGlideRate))
         let gainRate = targetGain >= smoothGain ? Float(0.00085) : max(0.00003, min(0.005, target.releaseRate))
         smoothFreq += (max(24.0, min(3800.0, target.frequencyHz)) - smoothFreq) * glide
         smoothGain += (targetGain - smoothGain) * gainRate
@@ -450,47 +450,36 @@ private final class SynthVoiceDSP {
             stereoWidthBias = (tri1 - tri2) * 0.10
 
         case .choir:
-            phase1 += dt * 1.0022
-            if phase1 >= 1.0 { phase1 -= 1.0 }
-            let sinA = sinf(phase0 * 2.0 * Float.pi)
-            let triB = 1.0 - 4.0 * fabsf(phase1 - 0.5)
-            let softSaw = ((2.0 * phase0 - 1.0) - polyBLEP(t: phase0, dt: dt)) * 0.28
-            let glottal = sinA * 0.44 + triB * 0.36 + softSaw
+            // Velvety lush vocal choir ensemble (zero sawtooth, zero harsh clipping)
+            let choirVib = sinf(lfoPhase * 2.0 * Float.pi * 2.4) * 0.0022
+            phase1 += dt * (1.0028 + choirVib); if phase1 >= 1.0 { phase1 -= 1.0 }
+            phase2 += dt * (0.9972 - choirVib); if phase2 >= 1.0 { phase2 -= 1.0 }
+            phase3 += dt * 0.5; if phase3 >= 1.0 { phase3 -= 1.0 }
 
-            // Morph vowels A -> I -> O -> U smoothly across timbre (0...1)
-            let f1Freq: Float
-            let f2Freq: Float
-            let f3Freq: Float
-            if smoothTimbre < 0.33 {
-                let u = smoothTimbre / 0.33
-                f1Freq = 730 + (270 - 730) * u
-                f2Freq = 1090 + (2290 - 1090) * u
-                f3Freq = 2440 + (3010 - 2440) * u
-            } else if smoothTimbre < 0.66 {
-                let u = (smoothTimbre - 0.33) / 0.33
-                f1Freq = 270 + (570 - 270) * u
-                f2Freq = 2290 + (840 - 2290) * u
-                f3Freq = 3010 + (2410 - 3010) * u
-            } else {
-                let u = (smoothTimbre - 0.66) / 0.34
-                f1Freq = 570 + (300 - 570) * u
-                f2Freq = 840 + (870 - 840) * u
-                f3Freq = 2410 + (2240 - 2410) * u
-            }
+            let v0 = sinf(phase0 * 2.0 * Float.pi) * 0.55 + (1.0 - 4.0 * fabsf(phase0 - 0.5)) * 0.45
+            let v1 = sinf(phase1 * 2.0 * Float.pi) * 0.60 + sinf(phase1 * 4.0 * Float.pi) * 0.22
+            let v2 = sinf(phase2 * 2.0 * Float.pi) * 0.60 + sinf(phase2 * 6.0 * Float.pi) * 0.12
+            let baritone = sinf(phase3 * 2.0 * Float.pi) * 0.24
+            let vocalBody = (v0 + v1 + v2) * 0.28 + baritone
+
+            // Gentle, wide vocal vowel formants (A -> O -> U) with smooth damping (0.45)
+            let f1Freq: Float = 520.0 + (1.0 - smoothTimbre) * 200.0
+            let f2Freq: Float = 880.0 + smoothTimbre * 620.0
 
             @inline(__always)
-            func formantBP(_ input: Float, freq: Float, low: inout Float, band: inout Float) -> Float {
-                let c = 2.0 * sinf(Float.pi * min(sampleRate * 0.4, freq) * invSampleRate)
+            func softFormant(_ input: Float, freq: Float, low: inout Float, band: inout Float) -> Float {
+                let c = 2.0 * sinf(Float.pi * min(sampleRate * 0.35, freq) * invSampleRate)
                 low += c * band
-                let high = input - low - 0.09 * band
+                let high = input - low - 0.45 * band
                 band += c * high
                 return band
             }
 
-            let b0 = formantBP(glottal, freq: f1Freq, low: &f0Low, band: &f0Band)
-            let b1 = formantBP(glottal, freq: f2Freq, low: &f1Low, band: &f1Band) * 0.85
-            let b2 = formantBP(glottal, freq: f3Freq, low: &f2Low, band: &f2Band) * 0.55
-            raw = tanhf((b0 + b1 + b2) * 0.65)
+            let b0 = softFormant(vocalBody, freq: f1Freq, low: &f0Low, band: &f0Band) * 0.55
+            let b1 = softFormant(vocalBody, freq: f2Freq, low: &f1Low, band: &f1Band) * 0.35
+            let smoothChoir = vocalBody * 0.55 + (b0 + b1) * 0.45
+            raw = svfLowpass(smoothChoir, cutoffHz: min(2600.0, smoothCutoff * 1.1 + 450.0), resonance: 0.08)
+            stereoWidthBias = (v1 - v2) * 0.12
 
         case .bell:
             phase1 += dt * 2.0

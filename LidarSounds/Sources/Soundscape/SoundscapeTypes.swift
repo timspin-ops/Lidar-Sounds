@@ -281,7 +281,7 @@ struct ArpeggiatorConfig: Equatable, Sendable {
     var filterResonance: Float = 0.26
     var filterCutoffHz: Float = 460.0
     var octaveSpan: Int = 1
-    var acidSlideEnabled: Bool = true
+    var acidSlideEnabled: Bool = false
     var evolveAmount: Float = 0.0
     var swing: Float = 0.04
 }
@@ -500,7 +500,7 @@ enum ArpeggiatorEngine {
             gateGain = config.volume * punch * max(0.18, expf(-stepFrac * 2.5))
         }
 
-        let glideRate: Float = isSlide ? 0.0012 : 0.012
+        let glideRate: Float = isSlide ? 0.0035 : 1.0
 
         return ArpStepEvaluation(
             frequencyHz: notes[noteIdx],
