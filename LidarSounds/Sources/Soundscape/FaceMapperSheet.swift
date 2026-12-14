@@ -1153,9 +1153,26 @@ private struct GestureDetailMapperView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .tint(.cyan)
                 if rule.noteContinuous {
-                    Picker("Scale", selection: $rule.noteScale) {
+                    Text("SCALE")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .foregroundStyle(.cyan)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                         ForEach(MusicalScale.allCases) { sc in
-                            Text(sc.rawValue).tag(sc)
+                            let active = rule.noteScale == sc
+                            Button {
+                                rule.noteScale = sc
+                                output.updateRule(rule)
+                            } label: {
+                                Text(sc.rawValue)
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .foregroundStyle(active ? .black : .white)
+                                    .background(active ? Color.cyan : Color.white.opacity(0.09), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     Stepper("Low Note: \(ExternalOutputBridge.midiNoteName(rule.midiNumber))", value: $rule.midiNumber, in: 0...127)
@@ -1182,7 +1199,8 @@ private struct GestureDetailMapperView: View {
             }
         }
         .padding(12)
-        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.14), lineWidth: 0.8))
     }
 
     // MARK: - Advanced MIDI Types & Shaping
@@ -1190,28 +1208,50 @@ private struct GestureDetailMapperView: View {
     private var advancedShapingCard: some View {
         DisclosureGroup("ADVANCED MIDI TYPE & SHAPING", isExpanded: $showAdvanced) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("MIDI Type")
-                        .font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    Picker("MIDI Type", selection: $rule.outputType) {
-                        ForEach(MIDIOutputType.allCases) { t in
-                            Text(t.rawValue).tag(t)
+                Text("MIDI TYPE")
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.cyan)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                    ForEach(MIDIOutputType.allCases) { t in
+                        let active = rule.outputType == t
+                        Button {
+                            rule.outputType = t
+                            output.updateRule(rule)
+                        } label: {
+                            Text(t.rawValue)
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .foregroundStyle(active ? .black : .white)
+                                .background(active ? Color.cyan : Color.white.opacity(0.09), in: Capsule())
                         }
+                        .buttonStyle(.plain)
                     }
-                    .tint(.cyan)
                 }
 
-                HStack {
-                    Text("Curve")
-                        .font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    Picker("Curve", selection: $rule.curve) {
-                        ForEach(MappingCurve.allCases) { c in
-                            Text(c.rawValue).tag(c)
+                Text("RESPONSE CURVE")
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.mint)
+                HStack(spacing: 6) {
+                    ForEach(MappingCurve.allCases) { c in
+                        let active = rule.curve == c
+                        Button {
+                            rule.curve = c
+                            output.updateRule(rule)
+                        } label: {
+                            Text(c.rawValue)
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .foregroundStyle(active ? .black : .white)
+                                .background(active ? Color.mint : Color.white.opacity(0.09), in: Capsule())
                         }
+                        .buttonStyle(.plain)
                     }
-                    .tint(.mint)
                 }
 
                 Toggle("Invert Output", isOn: $rule.inverted)
@@ -1229,55 +1269,86 @@ private struct GestureDetailMapperView: View {
         .font(.system(size: 10, weight: .black, design: .monospaced))
         .tint(.cyan)
         .padding(12)
-        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.14), lineWidth: 0.8))
     }
 
-    // MARK: - Built-in Synth Mapping Card
+    // MARK: - Built-in Synth Mapping Card (Frosted Glass Tap Grids — Zero Broken Dropdowns)
 
     @ViewBuilder
     private var synthControlCard: some View {
         if let expControl = FaceMapperSheet.expressionControl(for: source) {
-            VStack(alignment: .leading, spacing: 10) {
+            let currentTarget = FaceMapperSheet.currentSynthTarget(for: expControl, mapping: engine.gestureMapping)
+            let currentDest = engine.gestureMapping.soundDestination(for: expControl)
+            let cols = [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)]
+
+            VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("SYNTH PARAMETER")
                         .font(.system(size: 10, weight: .black, design: .monospaced))
                         .foregroundStyle(.cyan)
                     Spacer()
-                    Picker("Target", selection: Binding(
-                        get: { FaceMapperSheet.currentSynthTarget(for: expControl, mapping: engine.gestureMapping) },
-                        set: { engine.setGestureTarget($0, for: expControl) }
-                    )) {
-                        ForEach(GestureEffectTarget.allCases) { target in
-                            Text(target.rawValue).tag(target)
-                        }
-                    }
-                    .tint(.cyan)
+                    Text(currentTarget.rawValue.uppercased())
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .foregroundStyle(accentColor)
                 }
+
+                LazyVGrid(columns: cols, spacing: 7) {
+                    ForEach(GestureEffectTarget.allCases) { target in
+                        let active = currentTarget == target
+                        Button {
+                            engine.setGestureTarget(target, for: expControl)
+                        } label: {
+                            Text(target.rawValue)
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .foregroundStyle(active ? .black : .white)
+                                .background(active ? accentColor : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .stroke(active ? Color.white : Color.white.opacity(0.14), lineWidth: active ? 1.4 : 0.7)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Divider().background(Color.white.opacity(0.15))
 
                 HStack {
                     Text("AFFECTS SOUND")
                         .font(.system(size: 10, weight: .black, design: .monospaced))
                         .foregroundStyle(.mint)
                     Spacer()
-                    Picker("Destination", selection: Binding(
-                        get: { engine.gestureMapping.soundDestination(for: expControl) },
-                        set: { engine.setGestureSoundDestination($0, for: expControl) }
-                    )) {
-                        ForEach(SoundDestination.allCases) { dest in
-                            Text(dest.rawValue).tag(dest)
+                    Text(currentDest.rawValue.uppercased())
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.mint)
+                }
+
+                HStack(spacing: 6) {
+                    ForEach(SoundDestination.allCases) { dest in
+                        let active = currentDest == dest
+                        Button {
+                            engine.setGestureSoundDestination(dest, for: expControl)
+                        } label: {
+                            Text(dest == .all ? "All" : dest.rawValue.replacingOccurrences(of: "Sound ", with: "S"))
+                                .font(.system(size: 10, weight: .black, design: .monospaced))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .foregroundStyle(active ? .black : .white)
+                                .background(active ? Color.mint : Color.white.opacity(0.08), in: Capsule())
                         }
+                        .buttonStyle(.plain)
                     }
-                    .tint(.mint)
                 }
             }
             .padding(12)
-            .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
-        } else {
-            Text("\(source.displayName) is dedicated to External MIDI / OSC. Switch to External MIDI / OSC above to assign Filter Cutoff, Resonance, or Notes.")
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.75))
-                .padding(12)
-                .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.cyan.opacity(0.24), lineWidth: 0.9))
         }
     }
 
