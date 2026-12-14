@@ -273,7 +273,7 @@ struct ArpeggiatorConfig: Equatable, Sendable {
     var pattern: ArpPattern = .tranceGate
     var noteCount: Int = 4
     var soundDestination: SoundDestination = .all
-    var bpm: Float = 124.0
+    var bpm: Float = 130.0
     var engine: SynthEngineType = .analogSynth
     var volume: Float = 0.72
     var filterSweepRateHz: Float = 0.14
@@ -476,6 +476,10 @@ enum ArpeggiatorEngine {
             noteIdx = (degrees[step16] + barShift) % len
             isAccent = (step16 == 0 || step16 == 7 || step16 == 12)
             isSlide = config.acidSlideEnabled && (step16 == 4 || step16 == 10)
+        }
+
+        if interplay && voiceIndex > 0 && len > 1 {
+            noteIdx = (noteIdx + voiceIndex) % len
         }
 
         // Smooth rhythmic filter contour (warm analog sweep, never harsh)
