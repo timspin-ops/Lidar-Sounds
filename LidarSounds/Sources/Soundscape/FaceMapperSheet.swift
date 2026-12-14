@@ -1485,57 +1485,98 @@ private struct MIDIRowTableSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) { showDialsMode.toggle() }
-                } label: {
-                    Label(showDialsMode ? "DIALS ON" : "DIALS", systemImage: "dial.medium.fill")
-                        .font(.system(size: 9, weight: .black, design: .monospaced))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(showDialsMode ? Color.cyan : Color.white.opacity(0.10), in: Capsule())
-                        .foregroundStyle(showDialsMode ? .black : .white)
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    showAddControlSheet = true
-                } label: {
-                    Label("+ CONTROL", systemImage: "plus.circle.fill")
-                        .font(.system(size: 9, weight: .black, design: .monospaced))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(Color.mint.opacity(0.24), in: Capsule())
+            // 19-inch Studio Rack Header Strip
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    rackScrew
+                    Circle()
+                        .fill(output.midiEnabled || output.oscEnabled ? Color.mint : Color.orange)
+                        .frame(width: 7, height: 7)
+                        .shadow(color: (output.midiEnabled || output.oscEnabled ? Color.mint : Color.orange).opacity(0.9), radius: 4)
+                    Text("MIDI CONTROL RACK")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .tracking(1.1)
+                        .foregroundStyle(.white.opacity(0.88))
+                    Spacer()
+                    Text("\(output.rules.filter(\.enabled).count) PATCHED · \(output.outputRateHz)Hz")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
                         .foregroundStyle(.mint)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.mint.opacity(0.28), lineWidth: 0.7))
+                    rackScrew
                 }
-                .buttonStyle(.plain)
 
-                Button {
-                    showSetupsSheet = true
-                } label: {
-                    Label("SETUPS", systemImage: "folder.fill")
+                HStack(spacing: 6) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { showDialsMode.toggle() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: showDialsMode ? "dial.high.fill" : "slider.horizontal.3")
+                                .font(.system(size: 10, weight: .bold))
+                            Text(showDialsMode ? "RACK KNOBS" : "MIXER STRIPS")
+                                .font(.system(size: 9, weight: .black, design: .monospaced))
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(showDialsMode ? Color.cyan.opacity(0.28) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(showDialsMode ? Color.cyan : Color.white.opacity(0.22), lineWidth: 1))
+                        .foregroundStyle(showDialsMode ? .cyan : .white)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        showAddControlSheet = true
+                    } label: {
+                        Text("+ MODULE")
+                            .font(.system(size: 9, weight: .black, design: .monospaced))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
+                            .background(Color.mint.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.mint.opacity(0.55), lineWidth: 1))
+                            .foregroundStyle(.mint)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        showSetupsSheet = true
+                    } label: {
+                        Text("PATCHES")
+                            .font(.system(size: 9, weight: .black, design: .monospaced))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.22), lineWidth: 1))
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    if trainingSource != nil {
+                        Button("STOP LEARN") {
+                            trainingSource = nil
+                            output.stopTrainingSweep()
+                        }
                         .font(.system(size: 9, weight: .black, design: .monospaced))
                         .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.10), in: Capsule())
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                if trainingSource != nil {
-                    Button("EXIT TRAIN") {
-                        trainingSource = nil
-                        output.stopTrainingSweep()
+                        .padding(.vertical, 7)
+                        .background(Color.yellow, in: RoundedRectangle(cornerRadius: 6))
+                        .foregroundStyle(.black)
                     }
-                    .font(.system(size: 9, weight: .black, design: .monospaced))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.yellow, in: Capsule())
-                    .foregroundStyle(.black)
                 }
             }
+            .padding(9)
+            .background(
+                LinearGradient(
+                    colors: [Color(red: 0.11, green: 0.12, blue: 0.15), Color(red: 0.05, green: 0.055, blue: 0.075)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                in: RoundedRectangle(cornerRadius: 9)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.18), lineWidth: 1))
 
             if !output.activeLearnLabel.isEmpty {
                 Text(output.activeLearnLabel)
@@ -1772,11 +1813,30 @@ private struct MIDIRowTableSection: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11)
-                .stroke(isTraining ? Color.yellow.opacity(0.85) : (isActive ? Color.cyan.opacity(0.28) : Color.white.opacity(0.10)), lineWidth: isTraining ? 1.5 : 0.8)
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.085, green: 0.095, blue: 0.125), Color(red: 0.045, green: 0.05, blue: 0.07)],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: RoundedRectangle(cornerRadius: 7)
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .stroke(isTraining ? Color.yellow.opacity(0.90) : (isActive ? Color.cyan.opacity(0.35) : Color.white.opacity(0.12)), lineWidth: isTraining ? 1.5 : 0.9)
+        )
+    }
+
+    private var rackScrew: some View {
+        ZStack {
+            Circle()
+                .fill(LinearGradient(colors: [Color(white: 0.34), Color(white: 0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 9, height: 9)
+            Rectangle()
+                .fill(Color.black.opacity(0.75))
+                .frame(width: 6, height: 1.2)
+                .rotationEffect(.degrees(-35))
+        }
     }
 
     private var liveSynthDialsBoard: some View {

@@ -2270,64 +2270,143 @@ struct SpatialSoundscapeView: View {
     }
 
     private var midiInterface: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
+        VStack(alignment: .leading, spacing: 9) {
+            // 19-inch Studio Rack OLED Status Strip
+            HStack(spacing: 7) {
                 Circle()
-                    .fill(engine.externalOutput.midiEnabled && engine.externalOutput.midiDestinationCount > 0 ? .mint : .orange)
-                    .frame(width: 7, height: 7)
-                Text(outputStatus)
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.8))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Spacer(minLength: 3)
-                Button("TEST NOTE") { engine.externalOutput.sendTestNote() }
-                    .font(.system(size: 11, weight: .black, design: .monospaced))
-                    .tint(.mint)
-            }
-
-            Toggle("MIDI output to GarageBand / synth", isOn: $externalOutput.midiEnabled)
-                .font(.system(size: 10, weight: .bold))
-                .tint(.mint)
-            HStack(spacing: 6) {
-                Button("CONNECT") { btSheetMode = .central }
-                Button("ADVERTISE") {
-                    engine.externalOutput.bleAdvertisingActive = true
-                    btSheetMode = .peripheral
+                    .fill(engine.externalOutput.midiEnabled && engine.externalOutput.midiDestinationCount > 0 ? Color.mint : Color.orange)
+                    .frame(width: 8, height: 8)
+                    .shadow(color: (engine.externalOutput.midiEnabled && engine.externalOutput.midiDestinationCount > 0 ? Color.mint : Color.orange).opacity(0.9), radius: 4)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("SOUNDJESTER · MIDI RACK UNIT")
+                        .font(.system(size: 8, weight: .black, design: .monospaced))
+                        .tracking(1.0)
+                        .foregroundStyle(.white.opacity(0.45))
+                    Text(outputStatus)
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.mint)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
-                Button("REFRESH") { engine.externalOutput.refreshDestinations() }
-                Spacer(minLength: 0)
-                Text("\(externalOutput.rules.filter(\.enabled).count) RULE(S)")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.cyan)
+                Spacer(minLength: 4)
+                Button {
+                    engine.externalOutput.sendTestNote()
+                } label: {
+                    Text("TEST NOTE")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color.mint.opacity(0.22), in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.mint, lineWidth: 1))
+                        .foregroundStyle(.mint)
+                }
+                .buttonStyle(.plain)
             }
-            .font(.system(size: 11, weight: .bold, design: .monospaced))
-            .buttonStyle(.bordered)
-            .tint(.cyan)
+            .padding(8)
+            .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.mint.opacity(0.25), lineWidth: 0.8))
 
+            // Primary Rack Action Keys
             HStack(spacing: 6) {
                 Button {
                     faceMapperTab = .midi
                 } label: {
-                    Label("MIDI MATRIX & DIALS", systemImage: "dial.high.fill")
-                        .frame(maxWidth: .infinity)
+                    HStack(spacing: 5) {
+                        Image(systemName: "dial.high.fill")
+                        Text("OPEN RACK & MIXER (\(externalOutput.rules.filter(\.enabled).count))")
+                    }
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Color.cyan.opacity(0.22), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.cyan, lineWidth: 1.1))
+                    .foregroundStyle(.cyan)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.cyan)
+                .buttonStyle(.plain)
+
                 Button {
                     faceMapperTab = .diagnostics
                 } label: {
-                    Label("DIAG", systemImage: "waveform.path.ecg")
+                    Text("DIAG")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 9)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.22), lineWidth: 0.9))
+                        .foregroundStyle(.white)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
+
                 Button {
                     showConnectionWizard = true
                 } label: {
-                    Label("SETUP", systemImage: "antenna.radiowaves.left.and.right")
+                    Text("SETUP")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 9)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.22), lineWidth: 0.9))
+                        .foregroundStyle(.white)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
             }
-            .font(.system(size: 11, weight: .bold, design: .monospaced))
+
+            // Hardware Bus Switches & BLE MIDI Patch Keys
+            HStack(spacing: 6) {
+                Button {
+                    externalOutput.midiEnabled.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(externalOutput.midiEnabled ? Color.mint : Color.white.opacity(0.25))
+                            .frame(width: 6, height: 6)
+                        Text("MIDI OUT")
+                    }
+                    .font(.system(size: 9, weight: .black, design: .monospaced))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 7)
+                    .background(externalOutput.midiEnabled ? Color.mint.opacity(0.18) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(externalOutput.midiEnabled ? Color.mint.opacity(0.7) : Color.white.opacity(0.16), lineWidth: 0.9))
+                    .foregroundStyle(externalOutput.midiEnabled ? .mint : .white.opacity(0.6))
+                }
+                .buttonStyle(.plain)
+
+                Button { btSheetMode = .central } label: {
+                    Text("CONNECT")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.cyan.opacity(0.35), lineWidth: 0.8))
+                        .foregroundStyle(.cyan)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    engine.externalOutput.bleAdvertisingActive = true
+                    btSheetMode = .peripheral
+                } label: {
+                    Text("ADVERTISE")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.cyan.opacity(0.35), lineWidth: 0.8))
+                        .foregroundStyle(.cyan)
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 0)
+
+                Button { engine.externalOutput.refreshDestinations() } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(7)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+                .buttonStyle(.plain)
+            }
 
             DisclosureGroup("OSC & UPDATE RATE (\(externalOutput.outputRateHz) Hz)") {
                 VStack(alignment: .leading, spacing: 6) {
