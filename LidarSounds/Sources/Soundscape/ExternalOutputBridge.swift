@@ -990,6 +990,12 @@ final class ExternalOutputBridge: ObservableObject {
         lastSentPolyAT.removeAll()
     }
 
+    /// Sends a single Real-Time MIDI Clock byte (`0xF8` Tick, `0xFA` Start, `0xFC` Stop).
+    func sendMIDIClockByte(_ byte: UInt8) {
+        guard midiEnabled || midiDestinationCount > 0 else { return }
+        sendMIDIBatch([[byte]])
+    }
+
     func sendTestNote() {
         let ch = UInt8(max(0, min(15, midiChannel - 1)))
         if midiEnabled || !oscEnabled {

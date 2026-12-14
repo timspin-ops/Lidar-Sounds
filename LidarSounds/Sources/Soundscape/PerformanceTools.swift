@@ -1,5 +1,7 @@
 import AVFoundation
+import CoreBluetooth
 import Foundation
+import HealthKit
 
 // MARK: - Presets
 
@@ -225,5 +227,527 @@ final class AudioLoopRecorder: @unchecked Sendable {
                 if playIndex >= loopLength { playIndex = 0 }
             }
         }
+    }
+}
+
+// MARK: - Live Heartbeat -> MIDI Clock Engine (BLE 0x180D + Apple Watch HealthKit + Crash-Proof Camera PPG)
+
+enum HeartRateSource: String, CaseIterable, Identifiable, Sendable {
+    case bleHeartRate = "BLE Watch / Strap"
+    case appleWatchHealthKit = "Apple Watch (Health)"
+    case cameraFingerPPG = "Camera Finger PPG"
+
+    var id: String { rawValue }
+}
+
+enum HeartRateTrackingState: String, Sendable {
+    case idle = "IDLE"
+    case searching = "SEARCHING"
+    case settling = "SETTLING"
+    case locked = "LOCKED"
+    case holdFreewheel = "HOLD (FREEWHEEL)"
+}
+
+/// Crash-proof live heart rate tracker & 24-PPQN MIDI Clock generator.
+/// Supports BLE Heart Rate (0x180D), Apple Watch HealthKit live workout stream,
+/// and Rear-Camera Finger PPG with automatic Hold/Freewheel when finger is lifted.
+@MainActor
+final class HeartRateClockEngine: NSObject, ObservableObject {
+    @Published var source: HeartRateSource = .bleHeartRate
+    @Published var isRunning: Bool = false
+    @Published var clockEnabled: Bool = true
+    @Published var syncArpeggiator: Bool = true
+    @Published var tempoMultiplier: Double = 1.0 // 1.0 or 2.0
+    @Published private(set) var liveBPM: Double = 72.0
+    @Published private(set) var effectiveBPM: Double = 72.0
+    @Published private(set) var trackingState: HeartRateTrackingState = .idle
+    @Published private(set) var statusMessage: String = "Select a source and tap START"
+    @Published private(set) var connectedDeviceName: String = ""
+    @Published private(set) var beatFlash: Bool = false
+
+    var onClockByte: ((UInt8) -> Void)?
+    var onEffectiveBPMChanged: ((Float) -> Void)?
+
+    // MIDI Clock 24 PPQN timer
+    private var clockTimer: DispatchSourceTimer?
+    private let clockQueue = DispatchQueue(label: "com.soundjester.midiclock", qos: .userInteractive)
+    private var currentTimerBPM: Double = 0
+    private var clockTickCounter: Int = 0
+
+    // BLE Heart Rate (0x180D / 0x2A37)
+    private var centralManager: CBCentralManager?
+    private var hrPeripheral: CBPeripheral?
+    private static let hrServiceUUID = CBUUID(string: "180D")
+    private static let hrMeasurementUUID = CBUUID(string: "2A37")
+
+    // Apple Watch HealthKit live observer
+    private let healthStore = HKHealthStore()
+    private var healthQuery: HKAnchoredObjectQuery?
+
+    // Crash-proof Camera Finger PPG
+    private var captureSession: AVCaptureSession?
+    private let captureQueue = DispatchQueue(label: "com.soundjester.ppg", qos: .userInitiated)
+    private var ppgDelegate: FingerPPGDelegate?
+    private var ppgLastContactTime: TimeInterval = 0
+    private var ppgSettlingStart: TimeInterval = 0
+    private var ppgBandpassPrevIn: Double = 0
+    private var ppgBandpassPrevOut: Double = 0
+    private var ppgMean: Double = 0
+    private var ppgLastPeakTime: TimeInterval = 0
+    private var ppgRecentIBIs: [Double] = []
+    private var ppgPrevFiltered: Double = 0
+    private var ppgWasRising: Bool = false
+    private var ppgTorchIdleTimer: Timer?
+
+    func start() {
+        stop()
+        isRunning = true
+        trackingState = .searching
+        switch source {
+        case .bleHeartRate:
+            startBLEHeartRate()
+        case .appleWatchHealthKit:
+            startHealthKitWatch()
+        case .cameraFingerPPG:
+            startCameraPPG()
+        }
+        if clockEnabled {
+            onClockByte?(0xFA) // MIDI Start
+            restartClockTimer(bpm: effectiveBPM)
+        }
+    }
+
+    func stop() {
+        isRunning = false
+        stopClockTimer(sendStop: true)
+        stopBLEHeartRate()
+        stopHealthKitWatch()
+        stopCameraPPG()
+        trackingState = .idle
+        statusMessage = "Stopped"
+        connectedDeviceName = ""
+    }
+
+    func setMultiplier(_ mult: Double) {
+        tempoMultiplier = mult
+        applySmoothedBPM(liveBPM, immediate: true)
+    }
+
+    func setClockEnabled(_ enabled: Bool) {
+        clockEnabled = enabled
+        if isRunning {
+            if enabled {
+                onClockByte?(0xFA)
+                restartClockTimer(bpm: effectiveBPM)
+            } else {
+                stopClockTimer(sendStop: true)
+            }
+        }
+    }
+
+    private func applySmoothedBPM(_ measured: Double, immediate: Bool = false) {
+        let clamped = max(42.0, min(190.0, measured))
+        liveBPM = immediate ? clamped : (liveBPM * 0.84 + clamped * 0.16)
+        let eff = max(45.0, min(195.0, liveBPM * tempoMultiplier))
+        effectiveBPM = eff
+        if syncArpeggiator {
+            onEffectiveBPMChanged?(Float(eff))
+        }
+        if isRunning && clockEnabled && abs(eff - currentTimerBPM) >= 0.4 {
+            restartClockTimer(bpm: eff)
+        }
+    }
+
+    // MARK: - 24 PPQN MIDI Clock
+
+    private func restartClockTimer(bpm: Double) {
+        clockTimer?.cancel()
+        let safeBPM = max(40.0, min(200.0, bpm))
+        currentTimerBPM = safeBPM
+        let intervalSec = 60.0 / (safeBPM * 24.0)
+        let timer = DispatchSource.makeTimerSource(queue: clockQueue)
+        timer.schedule(deadline: .now(), repeating: intervalSec, leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning, self.clockEnabled else { return }
+                self.onClockByte?(0xF8)
+                self.clockTickCounter &+= 1
+                if self.clockTickCounter % 24 == 0 {
+                    self.beatFlash = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
+                        self?.beatFlash = false
+                    }
+                }
+            }
+        }
+        clockTimer = timer
+        timer.resume()
+    }
+
+    private func stopClockTimer(sendStop: Bool) {
+        clockTimer?.cancel()
+        clockTimer = nil
+        currentTimerBPM = 0
+        if sendStop {
+            onClockByte?(0xFC) // MIDI Stop
+        }
+    }
+
+    // MARK: - Source 1: BLE Heart Rate (0x180D)
+
+    private func startBLEHeartRate() {
+        statusMessage = "Scanning BLE Heart Rate (0x180D)..."
+        if centralManager == nil {
+            centralManager = CBCentralManager(delegate: self, queue: nil)
+        } else if centralManager?.state == .poweredOn {
+            centralManager?.scanForPeripherals(withServices: [Self.hrServiceUUID], options: nil)
+        }
+    }
+
+    private func stopBLEHeartRate() {
+        centralManager?.stopScan()
+        if let p = hrPeripheral {
+            centralManager?.cancelPeripheralConnection(p)
+        }
+        hrPeripheral = nil
+    }
+
+    // MARK: - Source 2: Apple Watch HealthKit Live Query
+
+    private func startHealthKitWatch() {
+        guard HKHealthStore.isHealthDataAvailable(),
+              let hrType = HKObjectType.quantityType(forIdentifier: .heartRate) else {
+            statusMessage = "HealthKit unavailable on this device"
+            trackingState = .holdFreewheel
+            return
+        }
+        statusMessage = "Requesting HealthKit access..."
+        healthStore.requestAuthorization(toShare: nil, read: [hrType]) { [weak self] ok, error in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning, self.source == .appleWatchHealthKit else { return }
+                if !ok {
+                    self.trackingState = .holdFreewheel
+                    self.statusMessage = error?.localizedDescription
+                        ?? "Enable HealthKit permission in iPhone Settings → Health"
+                    return
+                }
+                self.statusMessage = "Waiting for Apple Watch (start a Workout on Watch for live 5s BPM)"
+                let startWindow = Date().addingTimeInterval(-60)
+                let pred = HKQuery.predicateForSamples(withStart: startWindow, end: nil, options: [])
+                let query = HKAnchoredObjectQuery(
+                    type: hrType,
+                    predicate: pred,
+                    anchor: nil,
+                    limit: HKObjectQueryNoLimit
+                ) { [weak self] _, samples, _, _, _ in
+                    self?.consumeHealthSamples(samples)
+                }
+                query.updateHandler = { [weak self] _, samples, _, _, _ in
+                    self?.consumeHealthSamples(samples)
+                }
+                self.healthQuery = query
+                self.healthStore.execute(query)
+            }
+        }
+    }
+
+    private nonisolated func consumeHealthSamples(_ samples: [HKSample]?) {
+        guard let latest = (samples as? [HKQuantitySample])?.last else { return }
+        let unit = HKUnit.count().unitDivided(by: .minute())
+        let bpm = latest.quantity.doubleValue(for: unit)
+        Task { @MainActor [weak self] in
+            guard let self, self.isRunning, self.source == .appleWatchHealthKit else { return }
+            self.trackingState = .locked
+            self.connectedDeviceName = "Apple Watch (Health)"
+            self.statusMessage = String(format: "Watch live: %.0f BPM", bpm)
+            self.applySmoothedBPM(bpm)
+        }
+    }
+
+    private func stopHealthKitWatch() {
+        if let q = healthQuery {
+            healthStore.stop(q)
+            healthQuery = nil
+        }
+    }
+
+    // MARK: - Source 3: Crash-Proof Rear-Camera Finger PPG
+
+    private func startCameraPPG() {
+        #if targetEnvironment(simulator)
+        trackingState = .holdFreewheel
+        statusMessage = "Camera PPG unavailable in Simulator (holding BPM)"
+        #else
+        ppgRecentIBIs.removeAll()
+        ppgMean = 0
+        ppgBandpassPrevIn = 0
+        ppgBandpassPrevOut = 0
+        ppgLastPeakTime = 0
+        ppgSettlingStart = 0
+        statusMessage = "Place fingertip gently over rear camera lens"
+
+        let session = AVCaptureSession()
+        session.sessionPreset = .low
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+              let input = try? AVCaptureDeviceInput(device: device),
+              session.canAddInput(input) else {
+            trackingState = .holdFreewheel
+            statusMessage = "Rear camera busy — holding last BPM"
+            return
+        }
+        session.addInput(input)
+
+        let output = AVCaptureVideoDataOutput()
+        output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        output.alwaysDiscardsLateVideoFrames = true
+        let delegate = FingerPPGDelegate { [weak self] r, g, ts in
+            Task { @MainActor [weak self] in
+                self?.processPPGSample(red: r, green: g, timestamp: ts)
+            }
+        }
+        output.setSampleBufferDelegate(delegate, queue: captureQueue)
+        guard session.canAddOutput(output) else {
+            trackingState = .holdFreewheel
+            statusMessage = "Camera output unavailable — holding BPM"
+            return
+        }
+        session.addOutput(output)
+        ppgDelegate = delegate
+        captureSession = session
+        setTorch(device: device, on: true)
+        captureQueue.async {
+            session.startRunning()
+        }
+        #endif
+    }
+
+    private func stopCameraPPG() {
+        ppgTorchIdleTimer?.invalidate()
+        ppgTorchIdleTimer = nil
+        if let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) {
+            setTorch(device: device, on: false)
+        }
+        let session = captureSession
+        captureSession = nil
+        ppgDelegate = nil
+        captureQueue.async {
+            session?.stopRunning()
+        }
+    }
+
+    private func setTorch(device: AVCaptureDevice, on: Bool) {
+        guard device.hasTorch, device.isTorchAvailable else { return }
+        do {
+            try device.lockForConfiguration()
+            if on {
+                try device.setTorchModeOn(level: 0.35)
+            } else {
+                device.torchMode = .off
+            }
+            device.unlockForConfiguration()
+        } catch {
+            // Safely ignore torch lock failures — never crash
+        }
+    }
+
+    private func processPPGSample(red: Double, green: Double, timestamp: TimeInterval) {
+        guard isRunning, source == .cameraFingerPPG else { return }
+        let fingerOn = red > 0.42 && red > green * 1.9
+
+        if !fingerOn {
+            if trackingState != .holdFreewheel {
+                trackingState = .holdFreewheel
+                statusMessage = String(format: "Finger lifted — HOLDING %.0f BPM", effectiveBPM)
+                ppgRecentIBIs.removeAll()
+                ppgSettlingStart = 0
+                ppgMean = 0
+                ppgLastPeakTime = 0
+                ppgTorchIdleTimer?.invalidate()
+                ppgTorchIdleTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: false) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.trackingState == .holdFreewheel,
+                              let dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else { return }
+                        self.setTorch(device: dev, on: false)
+                    }
+                }
+            }
+            return
+        }
+
+        ppgTorchIdleTimer?.invalidate()
+        ppgTorchIdleTimer = nil
+        if ppgSettlingStart == 0 {
+            ppgSettlingStart = timestamp
+            trackingState = .settling
+            statusMessage = "Finger detected — settling (1.5s)..."
+            ppgMean = red
+            ppgBandpassPrevIn = 0
+            ppgBandpassPrevOut = 0
+            if let dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back), dev.torchMode == .off {
+                setTorch(device: dev, on: true)
+            }
+            return
+        }
+        if timestamp - ppgSettlingStart < 1.5 {
+            ppgMean = ppgMean * 0.9 + red * 0.1
+            return
+        }
+
+        ppgMean = ppgMean * 0.95 + red * 0.05
+        let centered = red - ppgMean
+        let filtered = ppgBandpassPrevOut * 0.72 + (centered - ppgBandpassPrevIn) * 0.28
+        ppgBandpassPrevIn = centered
+        ppgBandpassPrevOut = filtered
+
+        let isRising = filtered > ppgPrevFiltered
+        if ppgWasRising && !isRising && ppgPrevFiltered > 0.0012 {
+            if ppgLastPeakTime > 0 {
+                let ibi = timestamp - ppgLastPeakTime
+                if ibi >= 0.33 && ibi <= 1.45 {
+                    ppgRecentIBIs.append(ibi)
+                    if ppgRecentIBIs.count > 7 { ppgRecentIBIs.removeFirst() }
+                    if ppgRecentIBIs.count >= 3 {
+                        let sorted = ppgRecentIBIs.sorted()
+                        let medianIBI = sorted[sorted.count / 2]
+                        let bpm = 60.0 / medianIBI
+                        trackingState = .locked
+                        connectedDeviceName = "Rear Camera PPG"
+                        statusMessage = String(format: "Live pulse locked: %.0f BPM", bpm)
+                        applySmoothedBPM(bpm)
+                    }
+                }
+            }
+            ppgLastPeakTime = timestamp
+        }
+        ppgWasRising = isRising
+        ppgPrevFiltered = filtered
+        ppgLastContactTime = timestamp
+    }
+}
+
+extension HeartRateClockEngine: CBCentralManagerDelegate, CBPeripheralDelegate {
+    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        let state = central.state
+        Task { @MainActor [weak self] in
+            guard let self, self.isRunning, self.source == .bleHeartRate else { return }
+            if state == .poweredOn {
+                self.statusMessage = "Scanning for BLE Heart Rate / Watch..."
+                central.scanForPeripherals(withServices: [Self.hrServiceUUID], options: nil)
+            } else {
+                self.statusMessage = "Bluetooth is off — holding BPM"
+                self.trackingState = .holdFreewheel
+            }
+        }
+    }
+
+    nonisolated func centralManager(
+        _ central: CBCentralManager,
+        didDiscover peripheral: CBPeripheral,
+        advertisementData: [String: Any],
+        rssi RSSI: NSNumber
+    ) {
+        Task { @MainActor [weak self] in
+            guard let self, self.isRunning, self.source == .bleHeartRate else { return }
+            self.hrPeripheral = peripheral
+            peripheral.delegate = self
+            central.stopScan()
+            self.statusMessage = "Connecting to \(peripheral.name ?? "Heart Rate")..."
+            central.connect(peripheral, options: nil)
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.connectedDeviceName = peripheral.name ?? "BLE Heart Rate"
+            self.statusMessage = "Connected to \(self.connectedDeviceName)"
+            peripheral.discoverServices([Self.hrServiceUUID])
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        Task { @MainActor [weak self] in
+            guard let self, self.isRunning, self.source == .bleHeartRate else { return }
+            self.trackingState = .holdFreewheel
+            self.statusMessage = String(format: "BLE disconnected — HOLDING %.0f BPM", self.effectiveBPM)
+            central.scanForPeripherals(withServices: [Self.hrServiceUUID], options: nil)
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard let services = peripheral.services else { return }
+        for svc in services where svc.uuid == Self.hrServiceUUID {
+            peripheral.discoverCharacteristics([Self.hrMeasurementUUID], for: svc)
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard let chars = service.characteristics else { return }
+        for ch in chars where ch.uuid == Self.hrMeasurementUUID {
+            peripheral.setNotifyValue(true, for: ch)
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard characteristic.uuid == Self.hrMeasurementUUID,
+              let data = characteristic.value, data.count >= 2 else { return }
+        let flags = data[0]
+        let is16Bit = (flags & 0x01) != 0
+        let bpm: Double
+        if is16Bit, data.count >= 3 {
+            bpm = Double(UInt16(data[1]) | (UInt16(data[2]) << 8))
+        } else {
+            bpm = Double(data[1])
+        }
+        guard bpm >= 35 && bpm <= 220 else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.isRunning, self.source == .bleHeartRate else { return }
+            self.trackingState = .locked
+            self.statusMessage = String(format: "BLE live: %.0f BPM", bpm)
+            self.applySmoothedBPM(bpm)
+        }
+    }
+}
+
+/// Computes mean (R, G) synchronously inside the capture callback so CVPixelBuffer is never retained across threads.
+private final class FingerPPGDelegate: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    private let onSample: @Sendable (Double, Double, TimeInterval) -> Void
+
+    init(onSample: @escaping @Sendable (Double, Double, TimeInterval) -> Void) {
+        self.onSample = onSample
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pb) else { return }
+        let width = CVPixelBufferGetWidth(pb)
+        let height = CVPixelBufferGetHeight(pb)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pb)
+        let ptr = base.assumingMemoryBound(to: UInt8.self)
+        let stepX = max(1, width / 16)
+        let stepY = max(1, height / 16)
+        var sumR: Double = 0
+        var sumG: Double = 0
+        var count: Double = 0
+        var y = 0
+        while y < height {
+            let row = ptr + y * bytesPerRow
+            var x = 0
+            while x < width {
+                let offset = x * 4 // BGRA
+                sumG += Double(row[offset + 1])
+                sumR += Double(row[offset + 2])
+                count += 1
+                x += stepX
+            }
+            y += stepY
+        }
+        guard count > 0 else { return }
+        let r = (sumR / count) / 255.0
+        let g = (sumG / count) / 255.0
+        let ts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+        onSample(r, g, ts.isFinite ? ts : Date.timeIntervalSinceReferenceDate)
     }
 }

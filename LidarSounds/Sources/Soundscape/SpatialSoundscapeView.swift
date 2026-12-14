@@ -41,6 +41,8 @@ struct SpatialSoundscapeView: View {
     @State private var showConnectionWizard = false
     @State private var faceMapperTab: FaceMapperSheet.Tab? = nil
     @State private var showHandCalibrationSheet = false
+    @State private var showHeartClockSheet = false
+    @StateObject private var heartClock = HeartRateClockEngine()
 
     var body: some View {
         ZStack {
@@ -142,13 +144,25 @@ struct SpatialSoundscapeView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .onAppear { engine.start() }
-        .onDisappear { engine.stop() }
+        .onAppear {
+            engine.start()
+            heartClock.onClockByte = { [weak engine] byte in
+                engine?.externalOutput.sendMIDIClockByte(byte)
+            }
+            heartClock.onEffectiveBPMChanged = { [weak engine] bpm in
+                engine?.updateArpeggiator { $0.bpm = bpm }
+            }
+        }
+        .onDisappear {
+            heartClock.stop()
+            engine.stop()
+        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
                 engine.start()
             case .background:
+                heartClock.stop()
                 engine.stop()
             default:
                 break
@@ -211,6 +225,11 @@ struct SpatialSoundscapeView: View {
         }
         .sheet(isPresented: $showConnectionWizard) {
             AuralisConnectionWizard(engine: engine, output: engine.externalOutput)
+        }
+        .sheet(isPresented: $showHeartClockSheet) {
+            HeartRateRackSheet(heartClock: heartClock)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 
@@ -1949,11 +1968,11 @@ struct SpatialSoundscapeView: View {
                     .font(.system(size: 10, weight: .black, design: .monospaced))
                     .foregroundStyle(.mint)
                 Spacer()
-                Text(engine.handTracking.primaryHand.detected
-                     ? "\(engine.handTracking.primaryHand.fingerCount) FINGERS · \(engine.handTracking.handCount)H"
+                Text(engine.handSnapshot.primaryHand.detected
+                     ? "\(engine.handSnapshot.primaryHand.fingerCount) FINGERS · \(engine.handSnapshot.handCount)H"
                      : "SHOW HAND TO CAMERA")
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(engine.handTracking.primaryHand.detected ? .cyan : .white.opacity(0.45))
+                    .foregroundStyle(engine.handSnapshot.primaryHand.detected ? .cyan : .white.opacity(0.45))
             }
             HStack(spacing: 6) {
                 SelectionListButton(
@@ -2393,6 +2412,24 @@ struct SpatialSoundscapeView: View {
                         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
                         .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.cyan.opacity(0.35), lineWidth: 0.8))
                         .foregroundStyle(.cyan)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showHeartClockSheet = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(heartClock.beatFlash ? .red : (heartClock.isRunning ? .pink : .white.opacity(0.65)))
+                        Text(heartClock.isRunning ? "\(Int(heartClock.effectiveBPM.rounded()))" : "BPM")
+                    }
+                    .font(.system(size: 9, weight: .black, design: .monospaced))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 7)
+                    .background(heartClock.isRunning ? Color.pink.opacity(0.20) : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(heartClock.isRunning ? Color.pink : Color.white.opacity(0.18), lineWidth: 0.9))
+                    .foregroundStyle(heartClock.isRunning ? .pink : .white.opacity(0.85))
                 }
                 .buttonStyle(.plain)
 
@@ -3397,5 +3434,172 @@ private final class MultiTouchPadView: UIView {
     private func emit() {
         let pts = orderedTouches.prefix(4).map { $0.location(in: self) }
         onTouches?(pts)
+    }
+}
+
+// MARK: - Heartbeat MIDI Clock Rack Unit
+
+private struct HeartRateRackSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var heartClock: HeartRateClockEngine
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    // OLED BPM Readout Panel
+                    HStack(spacing: 12) {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundStyle(heartClock.beatFlash ? .red : .pink.opacity(0.75))
+                            .scaleEffect(heartClock.beatFlash ? 1.18 : 1.0)
+                            .animation(.easeOut(duration: 0.08), value: heartClock.beatFlash)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("HEARTBEAT · MIDI CLOCK (24 PPQN)")
+                                .font(.system(size: 9, weight: .black, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.5))
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("\(Int(heartClock.effectiveBPM.rounded())) BPM")
+                                    .font(.system(size: 28, weight: .black, design: .monospaced))
+                                    .foregroundStyle(.mint)
+                                if heartClock.tempoMultiplier > 1.0 {
+                                    Text("(HR \(Int(heartClock.liveBPM.rounded())) ×2)")
+                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(.cyan)
+                                }
+                            }
+                            Text("\(heartClock.trackingState.rawValue) · \(heartClock.statusMessage)")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(heartClock.trackingState == .locked ? .mint : .yellow)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(12)
+                    .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pink.opacity(0.35), lineWidth: 1))
+
+                    // Source selector (hardware rack buttons)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("HEART RATE SOURCE")
+                            .font(.system(size: 9, weight: .black, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.6))
+                        ForEach(HeartRateSource.allCases) { src in
+                            let selected = heartClock.source == src
+                            Button {
+                                heartClock.source = src
+                                if heartClock.isRunning { heartClock.start() }
+                            } label: {
+                                HStack {
+                                    Circle()
+                                        .fill(selected ? Color.cyan : Color.white.opacity(0.2))
+                                        .frame(width: 8, height: 8)
+                                    Text(src.rawValue)
+                                        .font(.system(size: 11, weight: .black, design: .monospaced))
+                                    Spacer()
+                                    if selected {
+                                        Text("SELECTED")
+                                            .font(.system(size: 9, weight: .black, design: .monospaced))
+                                            .foregroundStyle(.cyan)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 9)
+                                .background(selected ? Color.cyan.opacity(0.18) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(selected ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1))
+                                .foregroundStyle(.white)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Multiplier & Output switches
+                    HStack(spacing: 8) {
+                        Button {
+                            heartClock.setMultiplier(1.0)
+                        } label: {
+                            Text("×1 BPM")
+                                .font(.system(size: 10, weight: .black, design: .monospaced))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(heartClock.tempoMultiplier == 1.0 ? Color.cyan.opacity(0.24) : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(heartClock.tempoMultiplier == 1.0 ? Color.cyan : Color.white.opacity(0.16), lineWidth: 1))
+                                .foregroundStyle(heartClock.tempoMultiplier == 1.0 ? .cyan : .white)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            heartClock.setMultiplier(2.0)
+                        } label: {
+                            Text("×2 EDM")
+                                .font(.system(size: 10, weight: .black, design: .monospaced))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(heartClock.tempoMultiplier == 2.0 ? Color.cyan.opacity(0.24) : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(heartClock.tempoMultiplier == 2.0 ? Color.cyan : Color.white.opacity(0.16), lineWidth: 1))
+                                .foregroundStyle(heartClock.tempoMultiplier == 2.0 ? .cyan : .white)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Toggle("Send MIDI Clock (0xF8) to External Synths", isOn: Binding(
+                        get: { heartClock.clockEnabled },
+                        set: { heartClock.setClockEnabled($0) }
+                    ))
+                    .font(.system(size: 11, weight: .bold))
+                    .tint(.mint)
+
+                    Toggle("Sync Built-In Arpeggiator Tempo", isOn: $heartClock.syncArpeggiator)
+                        .font(.system(size: 11, weight: .bold))
+                        .tint(.cyan)
+
+                    Button {
+                        if heartClock.isRunning {
+                            heartClock.stop()
+                        } else {
+                            heartClock.start()
+                        }
+                    } label: {
+                        Text(heartClock.isRunning ? "STOP HEARTBEAT CLOCK" : "START HEARTBEAT CLOCK")
+                            .font(.system(size: 12, weight: .black, design: .monospaced))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(heartClock.isRunning ? Color.red.opacity(0.28) : Color.mint.opacity(0.26), in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(heartClock.isRunning ? Color.red : Color.mint, lineWidth: 1.2))
+                            .foregroundStyle(heartClock.isRunning ? .red : .mint)
+                    }
+                    .buttonStyle(.plain)
+
+                    // Clear instructions for Apple Watch Workout + BLE + Finger PPG
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("HOW TO USE")
+                            .font(.system(size: 9, weight: .black, design: .monospaced))
+                            .foregroundStyle(.cyan)
+                        Text("• Apple Watch (Health): Start any Workout on your Apple Watch (e.g. Other or Mind & Body) so watchOS streams live heart rate every ~5 seconds. Without an active Workout, Watch only updates every few minutes.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.78))
+                        Text("• BLE Watch / Strap: Connects automatically to any Bluetooth Heart Rate strap (Polar, Garmin, Wahoo) or Apple Watch running a BLE broadcaster app like HeartCast for 1-second live BPM.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.78))
+                        Text("• Camera Finger PPG: Rest fingertip gently over the rear camera lens. If you lift your finger, MIDI Clock safely holds your last BPM (Freewheel) and re-locks smoothly when you place it back.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.78))
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+                }
+                .padding(16)
+            }
+            .background(Color(red: 0.03, green: 0.035, blue: 0.055))
+            .navigationTitle("Heartbeat MIDI Clock")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 }

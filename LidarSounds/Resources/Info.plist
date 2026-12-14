@@ -27,7 +27,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>SoundJester uses LiDAR, TrueDepth, and the camera to turn real-world motion, hands, and body expression into spatial synthesizer music.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>SoundJester uses Bluetooth to connect wirelessly to MIDI synthesizers and iPads.</string>
+	<string>SoundJester uses Bluetooth to connect wirelessly to MIDI synthesizers, iPads, and heart rate monitors.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>SoundJester reads your live Apple Watch heart rate to sync MIDI Clock and synthesizer tempo to your heartbeat.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>SoundJester sends real-time OSC performance control data over your local Wi-Fi network.</string>
 	<key>UIApplicationSceneManifest</key>
