@@ -909,7 +909,7 @@ final class SoundscapeTests: XCTestCase {
             hands: hands,
             orchestraVoices: [],
             expression: expression,
-            sessionElapsed: 0.35,
+            sessionElapsed: 0.25,
             impulseID: 2
         ).packet
 
