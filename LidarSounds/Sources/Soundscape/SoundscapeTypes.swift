@@ -1077,11 +1077,11 @@ struct GestureMappingConfig: Equatable, Sendable {
 
     // Face gesture mappings (all key synth controls wired out of the box)
     var mouthOpenTarget: GestureEffectTarget = .filterCutoff
-    var smileTarget: GestureEffectTarget = .echo
+    var smileTarget: GestureEffectTarget = .arpSpeed
     var frownTarget: GestureEffectTarget = .reverb
     var browRaiseTarget: GestureEffectTarget = .resonance
     var headTiltTarget: GestureEffectTarget = .pitch
-    var eyeOpennessTarget: GestureEffectTarget = .arpSpeed
+    var eyeOpennessTarget: GestureEffectTarget = .pitch
     var reachTarget: GestureEffectTarget = .pitch
     var armSpreadTarget: GestureEffectTarget = .filterCutoff
     var horizontalTarget: GestureEffectTarget = .filterCutoff
