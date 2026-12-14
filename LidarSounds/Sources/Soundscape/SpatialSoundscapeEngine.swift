@@ -407,6 +407,10 @@ enum SoundscapeMappingBuilder {
         packet.isMuted = config.isMuted
         packet.motionIntensity = max(motion.motionMagnitude, expression.bodyEnergy)
         packet.motionDirectionX = motion.motionDirection.x
+        packet.kickID = expression.leftStompID
+        packet.kickVelocity = expression.leftStompVelocity
+        packet.snareID = expression.rightStompID
+        packet.snareVelocity = expression.rightStompVelocity
         packet.masterGain = 0.85
         if config.swishEnabled && swishIntensity > 0.08 {
             packet.swishID = swishID

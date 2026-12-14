@@ -19,6 +19,14 @@ final class ExpressionTracker: @unchecked Sendable {
     private var latestRawTilt: Float = 0
     private var isProcessingRear = false
     private var previousWristCenter: SIMD2<Float>?
+    private var previousLeftFootY: Float?
+    private var previousRightFootY: Float?
+    private var lastLeftStompTime: TimeInterval = 0
+    private var lastRightStompTime: TimeInterval = 0
+    private var leftStompCounter: UInt32 = 0
+    private var rightStompCounter: UInt32 = 0
+    private var leftStompVel: Float = 0
+    private var rightStompVel: Float = 0
     private var previousTimestamp: TimeInterval = 0
     private var generation: UInt64 = 0
     private var smoothingRetention: Float = 0.72
@@ -373,6 +381,10 @@ final class ExpressionTracker: @unchecked Sendable {
             var reachHeight: Float = 0.5
             var horizontalPos: Float = 0.0
             var bodyEnergy: Float = 0
+            var leftArmHeight: Float = 0
+            var rightArmHeight: Float = 0
+            var leftLegLift: Float = 0
+            var rightLegLift: Float = 0
             var headTilt: Float = 0
             var swipeVelX: Float = 0
             var subjectCenter = SIMD2<Float>(0.5, 0.5)
@@ -404,7 +416,60 @@ final class ExpressionTracker: @unchecked Sendable {
                 let rShoulder = pts[.rightShoulder]
                 let lWrist = pts[.leftWrist]
                 let rWrist = pts[.rightWrist]
+                let lAnkle = pts[.leftAnkle]
+                let rAnkle = pts[.rightAnkle]
+                let lKnee = pts[.leftKnee]
+                let rKnee = pts[.rightKnee]
                 let nose = pts[.nose]
+
+                // Independent Left / Right Arm height (0 = hip/low, 1 = overhead)
+                if let lw = lWrist, lw.confidence > 0.08 {
+                    leftArmHeight = max(0, min(1, (Float(lw.location.y) - 0.18) / 0.72))
+                }
+                if let rw = rWrist, rw.confidence > 0.08 {
+                    rightArmHeight = max(0, min(1, (Float(rw.location.y) - 0.18) / 0.72))
+                }
+
+                // Independent Left / Right Leg lift + Stomp detection (Left = Kick, Right = Snare)
+                let lFootY: Float? = (lAnkle?.confidence ?? 0) > 0.08
+                    ? Float(lAnkle!.location.y)
+                    : ((lKnee?.confidence ?? 0) > 0.08 ? Float(lKnee!.location.y) : nil)
+                let rFootY: Float? = (rAnkle?.confidence ?? 0) > 0.08
+                    ? Float(rAnkle!.location.y)
+                    : ((rKnee?.confidence ?? 0) > 0.08 ? Float(rKnee!.location.y) : nil)
+
+                if let ly = lFootY {
+                    leftLegLift = max(0, min(1, (ly - 0.06) / 0.42))
+                }
+                if let ry = rFootY {
+                    rightLegLift = max(0, min(1, (ry - 0.06) / 0.42))
+                }
+
+                self.lock.lock()
+                let stompDt = max(1.0 / 60.0, Float(timestamp - self.previousTimestamp))
+                if let ly = lFootY {
+                    if let prevY = self.previousLeftFootY {
+                        let downVel = (prevY - ly) / stompDt // Vision Y decreases downward
+                        if downVel > 0.55 && timestamp - self.lastLeftStompTime > 0.22 {
+                            self.leftStompCounter &+= 1
+                            self.leftStompVel = min(1.0, max(0.35, downVel * 0.65))
+                            self.lastLeftStompTime = timestamp
+                        }
+                    }
+                    self.previousLeftFootY = ly
+                }
+                if let ry = rFootY {
+                    if let prevY = self.previousRightFootY {
+                        let downVel = (prevY - ry) / stompDt
+                        if downVel > 0.55 && timestamp - self.lastRightStompTime > 0.22 {
+                            self.rightStompCounter &+= 1
+                            self.rightStompVel = min(1.0, max(0.35, downVel * 0.65))
+                            self.lastRightStompTime = timestamp
+                        }
+                    }
+                    self.previousRightFootY = ry
+                }
+                self.lock.unlock()
 
                 let shoulderSpan: Float
                 if let ls = lShoulder, let rs = rShoulder, ls.confidence > 0.12, rs.confidence > 0.12 {
@@ -600,6 +665,10 @@ final class ExpressionTracker: @unchecked Sendable {
             let rh = prev.detected ? (prev.reachHeight * (1 - a) + calibratedReach * a) : calibratedReach
             let hp = prev.detected ? (prev.horizontalPos * (1 - a) + calibratedHorizontal * a) : calibratedHorizontal
             let be = prev.detected ? (prev.bodyEnergy * (1 - a) + bodyEnergy * a) : bodyEnergy
+            let la = prev.detected ? (prev.leftArmHeight * (1 - a) + leftArmHeight * a) : leftArmHeight
+            let ra = prev.detected ? (prev.rightArmHeight * (1 - a) + rightArmHeight * a) : rightArmHeight
+            let ll = prev.detected ? (prev.leftLegLift * (1 - a) + leftLegLift * a) : leftLegLift
+            let rl = prev.detected ? (prev.rightLegLift * (1 - a) + rightLegLift * a) : rightLegLift
             let ht = prev.detected ? (prev.headTilt * (1 - a) + calibratedTilt * a) : calibratedTilt
 
             self.state = ExpressionState(
@@ -622,6 +691,14 @@ final class ExpressionTracker: @unchecked Sendable {
                 reachHeight: rh,
                 horizontalPos: hp,
                 bodyEnergy: max(be, sp * 0.65),
+                leftArmHeight: la,
+                rightArmHeight: ra,
+                leftLegLift: ll,
+                rightLegLift: rl,
+                leftStompID: self.leftStompCounter,
+                leftStompVelocity: self.leftStompVel,
+                rightStompID: self.rightStompCounter,
+                rightStompVelocity: self.rightStompVel,
                 moodLabel: detected
                     ? (poseAngles.valid ? "\(poseAngles.stance.rawValue) · \(Int(((poseAngles.leftArmToBodyDeg + poseAngles.rightArmToBodyDeg) * 0.5).rounded()))°" : Self.describeMood(smile: s, frown: f, mouth: m, brow: ah, spread: sp))
                     : "Point camera at a person",

@@ -1478,7 +1478,8 @@ private struct MIDIRowTableSection: View {
         .eyeOpenLeft, .blinkLeft, .eyeOpenRight, .blinkRight,
         .headPitch, .headYaw, .headRoll,
         .noseWrinkle, .cheekRaise,
-        .handDistance, .handHeight, .handFingers, .handSize, .leftHandHeight, .rightHandHeight, .twoHandSpread, .lidarMotion
+        .handDistance, .handHeight, .handFingers, .handSize, .leftHandHeight, .rightHandHeight, .twoHandSpread,
+        .leftArm, .rightArm, .leftLeg, .rightLeg, .leftStomp, .rightStomp, .lidarMotion
     ]
 
     var body: some View {

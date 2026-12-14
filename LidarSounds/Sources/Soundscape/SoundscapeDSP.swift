@@ -80,6 +80,12 @@ struct DSPControlPacket {
     var swishIntensity: Float = 0.0
     var swishBaseFreqHz: Float = 320.0
 
+    // Body-tracking foot stomp percussion (Left Foot = Kick, Right Foot = Snare)
+    var kickID: UInt32 = 0
+    var kickVelocity: Float = 0.0
+    var snareID: UInt32 = 0
+    var snareVelocity: Float = 0.0
+
     subscript(index: Int) -> VoiceControlTarget {
         get {
             switch index {
@@ -687,6 +693,20 @@ final class MultiVoiceSoundscapeDSP {
     private var swishBpLow: Float = 0, swishBpBand: Float = 0
     private var swishPhase: Float = 0
 
+    // Analog 808/909 Kick (Left Stomp) & Snare (Right Stomp) synth state
+    private var lastKickID: UInt32 = 0
+    private var kickEnv: Float = 0
+    private var kickPitchEnv: Float = 0
+    private var kickPhase: Float = 0
+    private var kickAmp: Float = 0
+    private var lastSnareID: UInt32 = 0
+    private var snareEnv: Float = 0
+    private var snareBodyEnv: Float = 0
+    private var snarePhase: Float = 0
+    private var snareAmp: Float = 0
+    private var snareRng: UInt32 = 0x1F2E_3D4C
+    private var snareHpPrev: Float = 0
+
     init(sampleRate: Double = 44100.0) {
         let sr = Float(max(22050.0, sampleRate))
         self.sampleRate = sr
@@ -815,6 +835,21 @@ final class MultiVoiceSoundscapeDSP {
             swishBaseHz = max(160.0, min(900.0, packet.swishBaseFreqHz))
         }
 
+        if packet.kickID != lastKickID && packet.kickVelocity > 0.05 {
+            lastKickID = packet.kickID
+            kickEnv = 1.0
+            kickPitchEnv = 1.0
+            kickPhase = 0
+            kickAmp = min(1.0, max(0.25, packet.kickVelocity)) * 0.85
+        }
+        if packet.snareID != lastSnareID && packet.snareVelocity > 0.05 {
+            lastSnareID = packet.snareID
+            snareEnv = 1.0
+            snareBodyEnv = 1.0
+            snarePhase = 0
+            snareAmp = min(1.0, max(0.25, packet.snareVelocity)) * 0.68
+        }
+
         var v0 = packet.voice0; v0.spatialEnabled = spatialOn && v0.spatialEnabled
         var v1 = packet.voice1; v1.spatialEnabled = spatialOn && v1.spatialEnabled
         var v2 = packet.voice2; v2.spatialEnabled = spatialOn && v2.spatialEnabled
@@ -885,6 +920,36 @@ final class MultiVoiceSoundscapeDSP {
                 let panAngle = (swishPan + 1.0) * 0.25 * Float.pi
                 sL += swishMono * cosf(panAngle)
                 sR += swishMono * sinf(panAngle)
+            }
+
+            // Left-foot stomp = warm punchy analog Kick Drum (155 Hz -> 46 Hz)
+            if kickEnv > 0.0005 {
+                let kFreq = 46.0 + 112.0 * kickPitchEnv * kickPitchEnv
+                kickPhase += kFreq * invSR
+                if kickPhase >= 1.0 { kickPhase -= 1.0 }
+                let click = kickPitchEnv > 0.85 ? (kickPitchEnv - 0.85) * 1.4 : 0.0
+                let kSample = (sinf(kickPhase * 2.0 * Float.pi) + click) * kickEnv * kickAmp
+                sL += kSample
+                sR += kSample
+                kickEnv *= 0.99972
+                kickPitchEnv *= 0.9985
+            }
+
+            // Right-foot stomp = crisp analog Snare Drum (195 Hz body + filtered noise snap)
+            if snareEnv > 0.0005 {
+                snarePhase += 195.0 * invSR
+                if snarePhase >= 1.0 { snarePhase -= 1.0 }
+                snareRng = snareRng &* 1664525 &+ 1013904223
+                let w = (Float(snareRng >> 8) / Float(1 << 24)) * 2.0 - 1.0
+                let hp = w - snareHpPrev * 0.65
+                snareHpPrev = w
+                let body = sinf(snarePhase * 2.0 * Float.pi) * snareBodyEnv * 0.55
+                let snap = hp * snareEnv * 0.50
+                let sn = (body + snap) * snareAmp
+                sL += sn * 0.92
+                sR += sn * 1.08
+                snareEnv *= 0.99942
+                snareBodyEnv *= 0.9988
             }
 
             if applyFX {

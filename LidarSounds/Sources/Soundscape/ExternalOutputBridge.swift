@@ -97,6 +97,12 @@ enum TrackingSourceID: String, CaseIterable, Codable, Identifiable, Hashable, Se
     case handSize
     case twoHandSpread
     case lidarMotion
+    case leftArm
+    case rightArm
+    case leftLeg
+    case rightLeg
+    case leftStomp
+    case rightStomp
 
     var id: String { rawValue }
 
@@ -126,6 +132,12 @@ enum TrackingSourceID: String, CaseIterable, Codable, Identifiable, Hashable, Se
         case .handSize: return "Hand Size"
         case .twoHandSpread: return "Two-Hand Spread"
         case .lidarMotion: return "LiDAR Motion"
+        case .leftArm: return "Left Arm Height"
+        case .rightArm: return "Right Arm Height"
+        case .leftLeg: return "Left Leg / Foot"
+        case .rightLeg: return "Right Leg / Foot"
+        case .leftStomp: return "Left Stomp (Kick)"
+        case .rightStomp: return "Right Stomp (Snare)"
         }
     }
 
@@ -155,6 +167,12 @@ enum TrackingSourceID: String, CaseIterable, Codable, Identifiable, Hashable, Se
         case .handSize: return "/auralis/handSize"
         case .twoHandSpread: return "/auralis/twoHandSpread"
         case .lidarMotion: return "/auralis/lidarMotion"
+        case .leftArm: return "/auralis/leftArm"
+        case .rightArm: return "/auralis/rightArm"
+        case .leftLeg: return "/auralis/leftLeg"
+        case .rightLeg: return "/auralis/rightLeg"
+        case .leftStomp: return "/auralis/leftStomp"
+        case .rightStomp: return "/auralis/rightStomp"
         }
     }
 
@@ -168,7 +186,8 @@ enum TrackingSourceID: String, CaseIterable, Codable, Identifiable, Hashable, Se
     var isFaceControl: Bool {
         switch self {
         case .handDistance, .handHeight, .leftHandHeight, .rightHandHeight,
-             .handFingers, .handSize, .twoHandSpread, .lidarMotion:
+             .handFingers, .handSize, .twoHandSpread, .lidarMotion,
+             .leftArm, .rightArm, .leftLeg, .rightLeg, .leftStomp, .rightStomp:
             return false
         default:
             return true
@@ -210,6 +229,12 @@ enum TrackingSourceID: String, CaseIterable, Codable, Identifiable, Hashable, Se
         case .handSize: return 29
         case .twoHandSpread: return 91   // Reverb
         case .lidarMotion: return 94     // Echo / Delay
+        case .leftArm: return 22
+        case .rightArm: return 23
+        case .leftLeg: return 24
+        case .rightLeg: return 25
+        case .leftStomp: return 36       // GM Kick Drum (C1)
+        case .rightStomp: return 38      // GM Snare Drum (D1)
         }
     }
 }
@@ -597,6 +622,8 @@ final class ExternalOutputBridge: ObservableObject {
     // OSC change detection & rate limiting
     private var lastOSCValues: [TrackingSourceID: Float] = [:]
     private var lastDispatchTimestamp: TimeInterval = 0
+    private var lastStompLeftID: UInt32 = 0
+    private var lastStompRightID: UInt32 = 0
     private var rateWindowStart: TimeInterval = 0
     private var oscRateCounter: Int = 0
     private var midiRateCounter: Int = 0
@@ -1364,6 +1391,18 @@ final class ExternalOutputBridge: ObservableObject {
         if let rightHand { activeSources[.rightHandHeight] = rightHand.heightNormalized }
         if hands.handCount >= 2 { activeSources[.twoHandSpread] = hands.twoHandSpread }
         if isRearLiDARActive { activeSources[.lidarMotion] = max(0, min(1, lidarMotion)) }
+        if expr.bodyTracked {
+            activeSources[.leftArm] = expr.leftArmHeight
+            activeSources[.rightArm] = expr.rightArmHeight
+            activeSources[.leftLeg] = expr.leftLegLift
+            activeSources[.rightLeg] = expr.rightLegLift
+            let leftPulse: Float = expr.leftStompID != lastStompLeftID ? expr.leftStompVelocity : 0
+            let rightPulse: Float = expr.rightStompID != lastStompRightID ? expr.rightStompVelocity : 0
+            lastStompLeftID = expr.leftStompID
+            lastStompRightID = expr.rightStompID
+            activeSources[.leftStomp] = leftPulse
+            activeSources[.rightStomp] = rightPulse
+        }
 
         latestTrackingValues = activeSources
 

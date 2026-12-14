@@ -149,6 +149,15 @@ struct ExpressionState: Equatable, Sendable {
     /// -1.0 = far left of frame, +1.0 = far right of frame
     var horizontalPos: Float = 0.0
     var bodyEnergy: Float = 0
+    /// Independent limb tracking (0...1) & foot-stomp triggers for rear-camera body mode
+    var leftArmHeight: Float = 0
+    var rightArmHeight: Float = 0
+    var leftLegLift: Float = 0
+    var rightLegLift: Float = 0
+    var leftStompID: UInt32 = 0
+    var leftStompVelocity: Float = 0
+    var rightStompID: UInt32 = 0
+    var rightStompVelocity: Float = 0
     var moodLabel: String = "Listening…"
     var poseAngles = BodyPoseAngles()
     var skeleton = BodySkeletonJoints()
