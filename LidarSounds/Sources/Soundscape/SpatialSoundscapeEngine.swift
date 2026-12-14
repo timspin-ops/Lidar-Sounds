@@ -94,11 +94,13 @@ enum SoundscapeMappingBuilder {
         mod: inout GestureModState,
         routedChanges: inout [RoutedGestureChange]
     ) {
+        let leftTarget = mapping.effectiveLeftEyeTarget()
+        let rightTarget = mapping.effectiveRightEyeTarget()
         let leftDestination = mapping.soundDestination(for: .leftEye)
         let rightDestination = mapping.soundDestination(for: .rightEye)
-        if leftDestination == rightDestination {
+        if leftTarget == rightTarget && leftDestination == rightDestination {
             applyRoutedGestureTarget(
-                mapping.eyeOpennessTarget,
+                leftTarget,
                 value: (expression.leftEyeOpenness + expression.rightEyeOpenness) * 0.5,
                 control: .leftEye,
                 mapping: mapping,
@@ -107,7 +109,7 @@ enum SoundscapeMappingBuilder {
             )
         } else {
             applyRoutedGestureTarget(
-                mapping.eyeOpennessTarget,
+                leftTarget,
                 value: expression.leftEyeOpenness,
                 control: .leftEye,
                 mapping: mapping,
@@ -115,7 +117,7 @@ enum SoundscapeMappingBuilder {
                 routedChanges: &routedChanges
             )
             applyRoutedGestureTarget(
-                mapping.eyeOpennessTarget,
+                rightTarget,
                 value: expression.rightEyeOpenness,
                 control: .rightEye,
                 mapping: mapping,
@@ -2324,8 +2326,10 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         case .smile: mapping.smileTarget = target
         case .frown: mapping.frownTarget = target
         case .mouth: mapping.mouthOpenTarget = target
-        case .leftBrow, .rightBrow: mapping.browRaiseTarget = target
-        case .leftEye, .rightEye: mapping.eyeOpennessTarget = target
+        case .leftBrow: mapping.leftBrowTarget = target
+        case .rightBrow: mapping.rightBrowTarget = target
+        case .leftEye: mapping.leftEyeTarget = target
+        case .rightEye: mapping.rightEyeTarget = target
         case .headTiltLeft, .headTiltRight: mapping.headTiltTarget = target
         case .reach: mapping.reachTarget = target
         case .armSpread: mapping.armSpreadTarget = target

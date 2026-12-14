@@ -103,12 +103,11 @@ struct FaceMapperSheet: View {
 
                         if !isSynthOnly && selectedTab == .diagnostics {
                             diagnosticsTab
+                        } else if !isSynthOnly && selectedTab == .midi {
+                            MIDIRowTableSection(engine: engine, output: output)
                         } else {
                             interactiveFaceCard
                             branchingOptionsCard
-                            if !isSynthOnly && selectedTab == .midi {
-                                handDepthMidiSection
-                            }
                         }
                     }
                     .padding(16)
@@ -744,8 +743,10 @@ struct FaceMapperSheet: View {
         case .smile: return mapping.smileTarget
         case .frown: return mapping.frownTarget
         case .mouth: return mapping.mouthOpenTarget
-        case .leftBrow, .rightBrow: return mapping.browRaiseTarget
-        case .leftEye, .rightEye: return mapping.eyeOpennessTarget
+        case .leftBrow: return mapping.effectiveLeftBrowTarget()
+        case .rightBrow: return mapping.effectiveRightBrowTarget()
+        case .leftEye: return mapping.effectiveLeftEyeTarget()
+        case .rightEye: return mapping.effectiveRightEyeTarget()
         case .headTiltLeft, .headTiltRight: return mapping.headTiltTarget
         case .reach: return mapping.reachTarget
         case .armSpread: return mapping.armSpreadTarget
@@ -1379,5 +1380,430 @@ private struct GestureDetailMapperView: View {
         cal.ranges[control] = range
         engine.faceCalibration = cal
         engine.calibrationFeedback = "\(control.rawValue) \(isMax ? "MAX" : "MIN") set to \(Int(raw * 100))%"
+    }
+}
+
+// MARK: - 1-Row-Per-Gesture MIDI Table (Live Value + Draggable Max Cap + Message + Channel + Train + Live Msg)
+
+private struct MIDIRowTableSection: View {
+    @ObservedObject var engine: SpatialSoundscapeEngine
+    @ObservedObject var output: ExternalOutputBridge
+
+    @State private var trainingSource: TrackingSourceID? = nil
+    @State private var messageSheetSource: TrackingSourceID? = nil
+    @State private var channelSheetSource: TrackingSourceID? = nil
+
+    private static let allRowSources: [TrackingSourceID] = [
+        .mouthOpen, .smile, .frown,
+        .eyebrowRaiseLeft, .eyebrowRaiseRight,
+        .eyeOpenLeft, .blinkLeft, .eyeOpenRight, .blinkRight,
+        .headPitch, .headYaw, .headRoll,
+        .noseWrinkle, .cheekRaise,
+        .handDistance, .handHeight, .leftHandHeight, .rightHandHeight, .twoHandSpread, .lidarMotion
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("GESTURE MIDI MATRIX")
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.cyan)
+                Spacer()
+                if trainingSource != nil {
+                    Button("EXIT TRAIN") {
+                        trainingSource = nil
+                        output.isolatedPreviewRule = nil
+                    }
+                    .font(.system(size: 9, weight: .black, design: .monospaced))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.yellow, in: Capsule())
+                    .foregroundStyle(.black)
+                } else {
+                    Text("DRAG BAR = MAX OUTPUT CAP")
+                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+
+            if !output.activeLearnLabel.isEmpty {
+                Text(output.activeLearnLabel)
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.yellow)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.yellow.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+            }
+
+            ForEach(Self.allRowSources) { src in
+                gestureMIDIRow(for: src)
+            }
+
+            HStack(spacing: 10) {
+                Button("Reset Starter MIDI") {
+                    trainingSource = nil
+                    output.isolatedPreviewRule = nil
+                    output.clearAllRules()
+                    output.loadStarterFaceRules()
+                }
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(.cyan)
+                Spacer()
+                Button("Clear All", role: .destructive) {
+                    trainingSource = nil
+                    output.isolatedPreviewRule = nil
+                    output.clearAllRules()
+                }
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+            }
+            .padding(.top, 6)
+        }
+        .sheet(item: $messageSheetSource) { src in
+            MIDIMessagePickerSheet(
+                source: src,
+                currentRule: ruleFor(src),
+                onApply: { updated in
+                    output.updateRule(updated)
+                    if trainingSource == src {
+                        output.isolatedPreviewRule = updated.enabled && updated.outputType != .disabled ? updated : nil
+                    }
+                    messageSheetSource = nil
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $channelSheetSource) { src in
+            MIDIChannelPickerSheet(
+                source: src,
+                currentChannel: ruleFor(src).channel,
+                onSelect: { ch in
+                    var r = ruleFor(src)
+                    r.channel = ch
+                    output.updateRule(r)
+                    if trainingSource == src {
+                        output.isolatedPreviewRule = r
+                    }
+                    channelSheetSource = nil
+                }
+            )
+            .presentationDetents([.fraction(0.42)])
+            .presentationDragIndicator(.visible)
+        }
+        .onDisappear {
+            output.isolatedPreviewRule = nil
+        }
+    }
+
+    private func ruleFor(_ src: TrackingSourceID) -> MIDIMappingRule {
+        if let existing = output.rules.first(where: { $0.source == src }) {
+            return existing
+        }
+        return MIDIMappingRule(
+            enabled: false,
+            source: src,
+            outputType: .disabled,
+            channel: 1,
+            midiNumber: src.defaultMIDINumber
+        )
+    }
+
+    private func gestureMIDIRow(for src: TrackingSourceID) -> some View {
+        let rule = ruleFor(src)
+        let isActive = rule.enabled && rule.outputType != .disabled
+        let isTraining = trainingSource == src
+        let liveNorm = FaceMapperSheet.normalizedLiveValue(
+            for: src,
+            expr: engine.expressionState,
+            latest: output.latestTrackingValues
+        )
+        let liveMsg = isActive ? (output.liveRuleMessages[src] ?? compactShortRule(rule)) : "OFF"
+        let maxCap = max(Float(0.05), min(Float(1.0), rule.maxValue))
+
+        return VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Text(src.displayName)
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(isActive ? .white : .white.opacity(0.65))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(width: 92, alignment: .leading)
+
+                // Live gesture meter + draggable MAX output cap slider directly on the bar
+                GeometryReader { g in
+                    let w = max(1, g.size.width)
+                    let liveW = w * CGFloat(max(0, min(1, liveNorm)))
+                    let capX = w * CGFloat(maxCap)
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.10))
+                            .frame(height: 10)
+                        Capsule()
+                            .fill(isTraining ? Color.yellow.opacity(0.85) : (isActive ? Color.cyan.opacity(0.75) : Color.white.opacity(0.28)))
+                            .frame(width: min(liveW, capX), height: 10)
+                        // Draggable max-cap marker
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(Color.mint)
+                            .frame(width: 6, height: 16)
+                            .offset(x: max(0, min(w - 6, capX - 3)))
+                    }
+                    .frame(height: 22)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { val in
+                                let frac = Float(max(0.05, min(1.0, val.location.x / w)))
+                                var updated = rule
+                                updated.maxValue = frac
+                                if !updated.enabled && updated.outputType == .disabled {
+                                    updated.enabled = true
+                                    updated.outputType = .cc
+                                    updated.midiNumber = src.defaultMIDINumber
+                                }
+                                output.updateRule(updated)
+                                if trainingSource == src {
+                                    output.isolatedPreviewRule = updated
+                                }
+                            }
+                    )
+                }
+                .frame(height: 22)
+
+                Text("\(Int((maxCap * 100).rounded()))%")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.mint)
+                    .frame(width: 30, alignment: .trailing)
+            }
+
+            HStack(spacing: 5) {
+                Button {
+                    messageSheetSource = src
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(compactShortRule(rule))
+                            .font(.system(size: 9, weight: .black, design: .monospaced))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 7, weight: .bold))
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(isActive ? Color.cyan.opacity(0.22) : Color.white.opacity(0.08), in: Capsule())
+                    .foregroundStyle(isActive ? .cyan : .white.opacity(0.65))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    channelSheetSource = src
+                } label: {
+                    Text("Ch\(rule.channel)")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.10), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    toggleTrain(for: src, rule: rule)
+                } label: {
+                    Text(isTraining ? "TRAIN ●" : "TRAIN")
+                        .font(.system(size: 9, weight: .black, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(isTraining ? Color.yellow : Color.mint.opacity(0.20), in: Capsule())
+                        .foregroundStyle(isTraining ? .black : .mint)
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 2)
+
+                Text(liveMsg)
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .foregroundStyle(isTraining ? .yellow : (isActive ? .mint : .white.opacity(0.4)))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(isTraining ? Color.yellow.opacity(0.85) : (isActive ? Color.cyan.opacity(0.28) : Color.white.opacity(0.10)), lineWidth: isTraining ? 1.5 : 0.8)
+        )
+    }
+
+    private func toggleTrain(for src: TrackingSourceID, rule: MIDIMappingRule) {
+        if trainingSource == src {
+            trainingSource = nil
+            output.isolatedPreviewRule = nil
+            return
+        }
+        var activeRule = rule
+        if !activeRule.enabled || activeRule.outputType == .disabled {
+            activeRule.enabled = true
+            activeRule.outputType = .cc
+            activeRule.midiNumber = src.defaultMIDINumber
+            output.updateRule(activeRule)
+        }
+        trainingSource = src
+        output.isolatedPreviewRule = activeRule
+        output.sendLearnPulse(for: activeRule)
+    }
+
+    private func compactShortRule(_ r: MIDIMappingRule) -> String {
+        guard r.enabled, r.outputType != .disabled else { return "Off" }
+        switch r.outputType {
+        case .cc:
+            if let name = ExternalOutputBridge.friendlyCCName(r.midiNumber) {
+                return "CC\(r.midiNumber) \(name.prefix(6))"
+            }
+            return "CC \(r.midiNumber)"
+        case .note:
+            return r.noteContinuous ? "Notes" : ExternalOutputBridge.midiNoteName(r.midiNumber)
+        case .pitchBend: return "PitchBend"
+        case .channelPressure: return "ChPress"
+        case .polyAftertouch: return "PolyAT"
+        case .mpePitch: return "MPE Pitch"
+        case .mpePressure: return "MPE Press"
+        case .mpeTimbre: return "MPE CC74"
+        case .programChange: return "Prog \(r.midiNumber)"
+        case .disabled: return "Off"
+        }
+    }
+}
+
+private struct MIDIMessagePickerSheet: View {
+    let source: TrackingSourceID
+    @State private var rule: MIDIMappingRule
+    let onApply: (MIDIMappingRule) -> Void
+
+    init(source: TrackingSourceID, currentRule: MIDIMappingRule, onApply: @escaping (MIDIMappingRule) -> Void) {
+        self.source = source
+        _rule = State(initialValue: currentRule)
+        self.onApply = onApply
+    }
+
+    private struct MsgOption: Identifiable {
+        let id: String
+        let label: String
+        let type: MIDIOutputType
+        let num: Int
+        let continuous: Bool
+    }
+
+    private static let options: [MsgOption] = [
+        MsgOption(id: "off", label: "Off (Disabled)", type: .disabled, num: 0, continuous: false),
+        MsgOption(id: "cc74", label: "Filter Cutoff (CC 74)", type: .cc, num: 74, continuous: false),
+        MsgOption(id: "cc71", label: "Resonance (CC 71)", type: .cc, num: 71, continuous: false),
+        MsgOption(id: "notes", label: "Play Notes (Scale)", type: .note, num: 48, continuous: true),
+        MsgOption(id: "trig", label: "Trigger Note (C4)", type: .note, num: 60, continuous: false),
+        MsgOption(id: "pb", label: "Pitch Bend", type: .pitchBend, num: 0, continuous: false),
+        MsgOption(id: "cc1", label: "Mod Wheel (CC 1)", type: .cc, num: 1, continuous: false),
+        MsgOption(id: "cc11", label: "Expression (CC 11)", type: .cc, num: 11, continuous: false),
+        MsgOption(id: "cc7", label: "Volume (CC 7)", type: .cc, num: 7, continuous: false),
+        MsgOption(id: "cc10", label: "Pan (CC 10)", type: .cc, num: 10, continuous: false),
+        MsgOption(id: "cc91", label: "Reverb (CC 91)", type: .cc, num: 91, continuous: false),
+        MsgOption(id: "cc94", label: "Echo / Delay (CC 94)", type: .cc, num: 94, continuous: false)
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(Self.options) { opt in
+                            Button {
+                                var updated = rule
+                                updated.outputType = opt.type
+                                updated.enabled = (opt.type != .disabled)
+                                updated.midiNumber = opt.num
+                                updated.noteContinuous = opt.continuous
+                                if opt.type == .note && opt.continuous {
+                                    updated.noteHigh = 72
+                                    updated.triggerThreshold = 0.15
+                                }
+                                onApply(updated)
+                            } label: {
+                                Text(opt.label)
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .padding(.horizontal, 8)
+                                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.cyan.opacity(0.35), lineWidth: 0.9))
+                                    .foregroundStyle(.white)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("CUSTOM CC NUMBER (0–127)")
+                            .font(.system(size: 10, weight: .black, design: .monospaced))
+                            .foregroundStyle(.cyan)
+                        Stepper("CC \(rule.midiNumber)", value: $rule.midiNumber, in: 0...127)
+                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        Button("Use Custom CC \(rule.midiNumber)") {
+                            var updated = rule
+                            updated.enabled = true
+                            updated.outputType = .cc
+                            onApply(updated)
+                        }
+                        .font(.system(size: 11, weight: .black, design: .monospaced))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(Color.cyan, in: Capsule())
+                        .foregroundStyle(.black)
+                    }
+                    .padding(12)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .padding(16)
+            }
+            .background(Color(red: 0.02, green: 0.025, blue: 0.055))
+            .navigationTitle("\(source.displayName) → MIDI")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct MIDIChannelPickerSheet: View {
+    let source: TrackingSourceID
+    let currentChannel: Int
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        NavigationStack {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                ForEach(1...16, id: \.self) { ch in
+                    let active = ch == currentChannel
+                    Button {
+                        onSelect(ch)
+                    } label: {
+                        Text("Ch \(ch)")
+                            .font(.system(size: 12, weight: .black, design: .monospaced))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(active ? Color.cyan : Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                            .foregroundStyle(active ? .black : .white)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(Color(red: 0.02, green: 0.025, blue: 0.055))
+            .navigationTitle("\(source.displayName) Channel")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .preferredColorScheme(.dark)
     }
 }

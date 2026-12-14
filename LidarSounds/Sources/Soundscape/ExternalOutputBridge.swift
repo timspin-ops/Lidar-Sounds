@@ -557,6 +557,7 @@ final class ExternalOutputBridge: ObservableObject {
 
     // Diagnostics telemetry (Layer 1, MIDI, BLE, OSC)
     @Published private(set) var latestTrackingValues: [TrackingSourceID: Float] = [:]
+    @Published private(set) var liveRuleMessages: [TrackingSourceID: String] = [:]
     @Published private(set) var latestMIDIReadouts: [MIDIOutputReadout] = []
     @Published private(set) var recentMIDILog: [String] = []
     @Published private(set) var lastMIDIMessageSummary: String = "None"
@@ -1022,6 +1023,24 @@ final class ExternalOutputBridge: ObservableObject {
         }
     }
 
+    nonisolated static func compactMIDIString(_ bytes: [UInt8]) -> String {
+        guard !bytes.isEmpty else { return "—" }
+        let status = bytes[0] & 0xF0
+        let ch = Int(bytes[0] & 0x0F) + 1
+        let d1 = bytes.count > 1 ? Int(bytes[1]) : 0
+        let d2 = bytes.count > 2 ? Int(bytes[2]) : 0
+        switch status {
+        case 0xB0: return "Ch\(ch) CC\(d1)=\(d2)"
+        case 0xE0: return "Ch\(ch) PB=\(d1 | (d2 << 7))"
+        case 0x90: return "Ch\(ch) \(midiNoteName(d1)) v\(d2)"
+        case 0x80: return "Ch\(ch) Off \(midiNoteName(d1))"
+        case 0xD0: return "Ch\(ch) AT=\(d1)"
+        case 0xA0: return "Ch\(ch) PAT=\(d2)"
+        case 0xC0: return "Ch\(ch) PC\(d1)"
+        default: return "—"
+        }
+    }
+
     nonisolated static func surgeOSCPacket(forMIDI bytes: [UInt8]) -> (address: String, floats: [Float])? {
         guard !bytes.isEmpty else { return nil }
         let status = bytes[0] & 0xF0
@@ -1324,7 +1343,11 @@ final class ExternalOutputBridge: ObservableObject {
                 }
                 smoothedRuleValues[rule.id] = smoothed
 
+                let beforeCount = batch.count
                 appendMIDIMessages(for: rule, value: smoothed, now: now, into: &batch)
+                if batch.count > beforeCount, let latestBytes = batch.last {
+                    liveRuleMessages[rule.source] = Self.compactMIDIString(latestBytes)
+                }
             }
             if !batch.isEmpty {
                 if midiEnabled {

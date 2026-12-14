@@ -1075,17 +1075,26 @@ struct GestureMappingConfig: Equatable, Sendable {
     var handSizeTarget: GestureEffectTarget = .off
     var twoHandSpreadTarget: GestureEffectTarget = .off
 
-    // Face gesture mappings (all key synth controls wired out of the box)
+    // Face gesture mappings (no duplicate default targets; eyes & brows independently assignable)
     var mouthOpenTarget: GestureEffectTarget = .filterCutoff
     var smileTarget: GestureEffectTarget = .echo
     var frownTarget: GestureEffectTarget = .reverb
     var browRaiseTarget: GestureEffectTarget = .resonance
-    var headTiltTarget: GestureEffectTarget = .pitch
+    var leftBrowTarget: GestureEffectTarget? = nil
+    var rightBrowTarget: GestureEffectTarget? = nil
+    var headTiltTarget: GestureEffectTarget = .vibrato
     var eyeOpennessTarget: GestureEffectTarget = .pitch
+    var leftEyeTarget: GestureEffectTarget? = nil
+    var rightEyeTarget: GestureEffectTarget? = nil
     var reachTarget: GestureEffectTarget = .pitch
     var armSpreadTarget: GestureEffectTarget = .filterCutoff
     var horizontalTarget: GestureEffectTarget = .filterCutoff
     var soundDestinations: [ExpressionControl: SoundDestination] = [:]
+
+    func effectiveLeftEyeTarget() -> GestureEffectTarget { leftEyeTarget ?? eyeOpennessTarget }
+    func effectiveRightEyeTarget() -> GestureEffectTarget { rightEyeTarget ?? eyeOpennessTarget }
+    func effectiveLeftBrowTarget() -> GestureEffectTarget { leftBrowTarget ?? browRaiseTarget }
+    func effectiveRightBrowTarget() -> GestureEffectTarget { rightBrowTarget ?? browRaiseTarget }
 
     func soundDestination(for control: ExpressionControl) -> SoundDestination {
         soundDestinations[control] ?? .all

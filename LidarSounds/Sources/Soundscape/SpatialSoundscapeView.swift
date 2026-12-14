@@ -1977,7 +1977,7 @@ struct SpatialSoundscapeView: View {
                     Slider(value: Binding(
                         get: { Double(engine.arpeggiator.bpm) },
                         set: { value in engine.updateArpeggiator { $0.bpm = Float(value) } }
-                    ), in: 70...190)
+                    ), in: 55...175)
                     .tint(.mint)
                     Text("\(Int(engine.arpeggiator.bpm))")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -1997,6 +1997,26 @@ struct SpatialSoundscapeView: View {
                     }
                     .pickerStyle(.segmented)
                     .frame(width: 84)
+                }
+
+                HStack(spacing: 5) {
+                    Text("NOTES")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.62))
+                    ForEach([1, 2, 3, 4, 6, 8], id: \.self) { count in
+                        let active = engine.arpeggiator.noteCount == count
+                        Button {
+                            engine.updateArpeggiator { $0.noteCount = count }
+                        } label: {
+                            Text("\(count)")
+                                .font(.system(size: 10, weight: .black, design: .monospaced))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 5)
+                                .foregroundStyle(active ? .black : .white)
+                                .background(active ? Color.cyan : Color.white.opacity(0.09), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
 
                 HStack(spacing: 8) {
