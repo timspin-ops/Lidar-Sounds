@@ -2904,6 +2904,15 @@ final class SpatialSoundscapeEngine: NSObject, ObservableObject, ARSessionDelega
         let camPos = SIMD3<Float>(camTransform.columns.3.x, camTransform.columns.3.y, camTransform.columns.3.z)
         let camForward = -SIMD3<Float>(camTransform.columns.2.x, camTransform.columns.2.y, camTransform.columns.2.z)
 
+        #if !targetEnvironment(simulator)
+        for anchor in frame.anchors {
+            if let face = anchor as? ARFaceAnchor {
+                bridge.expressionTracker.updateFromFaceAnchor(face, cameraTransform: camTransform)
+                break
+            }
+        }
+        #endif
+
         bridge.lock.lock()
         let cfg = bridge.configSnapshot
         let boost = bridge.sharedTinyBoost

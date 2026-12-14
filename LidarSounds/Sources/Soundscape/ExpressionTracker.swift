@@ -26,7 +26,7 @@ final class ExpressionTracker: @unchecked Sendable {
     private let faceUpdateTimeout: TimeInterval
     private var lastFaceUpdateTimestamp: TimeInterval = 0
 
-    init(faceUpdateTimeout: TimeInterval = 0.45) {
+    init(faceUpdateTimeout: TimeInterval = 1.2) {
         self.faceUpdateTimeout = faceUpdateTimeout
     }
 
@@ -67,9 +67,16 @@ final class ExpressionTracker: @unchecked Sendable {
                 calibration.ranges[control] = range
             }
         }
-        // Zero head tilt ranges around neutralTilt
+        // Zero head tilt ranges around neutralTilt and immediately zero smoothed output
         calibration.ranges[.headTiltLeft] = ExpressionCalibrationRange(neutral: 0.02, active: 0.45)
         calibration.ranges[.headTiltRight] = ExpressionCalibrationRange(neutral: 0.02, active: 0.45)
+        state.smileAmount = 0
+        state.frownAmount = 0
+        state.mouthOpenAmount = 0
+        state.browRaiseAmount = 0
+        state.leftBrowRaise = 0
+        state.rightBrowRaise = 0
+        state.headTilt = 0
         let updated = calibration
         lock.unlock()
         return updated
@@ -120,7 +127,11 @@ final class ExpressionTracker: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard state.source == .frontTrueDepth else { return }
-        state = ExpressionState(source: .frontTrueDepth, moodLabel: "Waiting for face")
+        var lost = ExpressionState(source: .frontTrueDepth, moodLabel: "Waiting for face")
+        lost.eyeOpenness = 0
+        lost.leftEyeOpenness = 0
+        lost.rightEyeOpenness = 0
+        state = lost
         latestRawValues.removeAll()
         latestRawMouth = 0
         latestRawSmile = 0
@@ -137,7 +148,11 @@ final class ExpressionTracker: @unchecked Sendable {
                 now: Date.timeIntervalSinceReferenceDate,
                 timeout: faceUpdateTimeout
               ) else { return }
-        state = ExpressionState(source: .frontTrueDepth, moodLabel: "Waiting for face")
+        var lost = ExpressionState(source: .frontTrueDepth, moodLabel: "Waiting for face")
+        lost.eyeOpenness = 0
+        lost.leftEyeOpenness = 0
+        lost.rightEyeOpenness = 0
+        state = lost
         latestRawValues.removeAll()
         latestRawMouth = 0
         latestRawSmile = 0

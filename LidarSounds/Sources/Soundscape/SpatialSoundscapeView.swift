@@ -3167,7 +3167,14 @@ private struct SoundscapeARBackground: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ uiView: ARSCNView, context: Context) {}
+    func updateUIView(_ uiView: ARSCNView, context: Context) {
+        if uiView.session !== session {
+            uiView.session = session
+        }
+        if uiView.session.delegate !== engine {
+            uiView.session.delegate = engine
+        }
+    }
 }
 
 // MARK: - Multi-Touch Performance Overlay (1 & 2 Finger Playable Surface)
