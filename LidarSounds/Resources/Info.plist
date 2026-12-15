@@ -30,6 +30,8 @@
 	<string>SoundJester uses Bluetooth to connect wirelessly to MIDI synthesizers, iPads, and heart rate monitors.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>SoundJester reads your live Apple Watch heart rate to sync MIDI Clock and synthesizer tempo to your heartbeat.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>SoundJester does not write health data; this permission is only required by HealthKit alongside reading your live Apple Watch heart rate for MIDI tempo sync.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>SoundJester sends real-time OSC performance control data over your local Wi-Fi network.</string>
 	<key>UIApplicationSceneManifest</key>
