@@ -71,6 +71,8 @@ struct FaceMapperSheet: View {
 
     @State private var selectedTab: Tab
     @State private var selectedRegion: FaceRegion = .mouth
+    @State private var synthPickerControl: ExpressionControl? = nil
+    @State private var synthPickerHandKind: Int? = nil // 0 = fingers, 1 = handSize, 2 = twoHandSpread
     @State private var showHandDepthRules = false
 
     /// Strictly separates Built-In Synth mapping from External MIDI / Diagnostics.
@@ -106,9 +108,7 @@ struct FaceMapperSheet: View {
                         } else if !isSynthOnly && selectedTab == .midi {
                             MIDIRowTableSection(engine: engine, output: output)
                         } else {
-                            interactiveFaceCard
-                            branchingOptionsCard
-                            synthHandGesturesCard
+                            synthOneRowGestureList
                         }
                     }
                     .padding(16)
@@ -128,6 +128,31 @@ struct FaceMapperSheet: View {
             }
             .onDisappear {
                 output.isolatedPreviewRule = nil
+            }
+            .sheet(item: $synthPickerControl) { ctrl in
+                SynthEffectPickerSheet(
+                    title: ctrl.rawValue,
+                    current: Self.currentSynthTarget(for: ctrl, mapping: engine.gestureMapping)
+                ) { next in
+                    engine.setGestureTarget(next, for: ctrl)
+                    synthPickerControl = nil
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { synthPickerHandKind != nil },
+                set: { if !$0 { synthPickerHandKind = nil } }
+            )) {
+                let kind = synthPickerHandKind ?? 0
+                let title = kind == 0 ? "Fist / Fingers" : (kind == 1 ? "Hand Size" : "Two-Hand Spread")
+                let cur = kind == 0
+                    ? engine.gestureMapping.fingerCountTarget
+                    : (kind == 1 ? engine.gestureMapping.handSizeTarget : engine.gestureMapping.twoHandSpreadTarget)
+                SynthEffectPickerSheet(title: title, current: cur) { next in
+                    if kind == 0 { engine.gestureMapping.fingerCountTarget = next }
+                    else if kind == 1 { engine.gestureMapping.handSizeTarget = next }
+                    else { engine.gestureMapping.twoHandSpreadTarget = next }
+                    synthPickerHandKind = nil
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -439,6 +464,108 @@ struct FaceMapperSheet: View {
             }
         }
         return region.availableControls
+    }
+
+    private var synthOneRowGestureList: some View {
+        let faceRows: [(String, ExpressionControl, Float)] = [
+            ("Mouth Size", .mouth, engine.expressionState.mouthOpenAmount),
+            ("Smile", .smile, engine.expressionState.smileAmount),
+            ("Frown", .frown, engine.expressionState.frownAmount),
+            ("Left Brow", .leftBrow, engine.expressionState.leftBrowRaise),
+            ("Right Brow", .rightBrow, engine.expressionState.rightBrowRaise),
+            ("Left Eye", .leftEye, engine.expressionState.leftEyeOpenness),
+            ("Right Eye", .rightEye, engine.expressionState.rightEyeOpenness),
+            ("Head Tilt", .headTiltRight, 0.5 + 0.5 * engine.expressionState.headTilt)
+        ]
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("FACE GESTURES · 1 ROW EACH (SYNTH ONLY)")
+                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .foregroundStyle(.cyan)
+
+            ForEach(faceRows, id: \.0) { label, control, liveVal in
+                let current = Self.currentSynthTarget(for: control, mapping: engine.gestureMapping)
+                synthSingleRow(
+                    title: label,
+                    liveValue: liveVal,
+                    current: current
+                ) {
+                    synthPickerControl = control
+                }
+            }
+
+            Text("HAND GESTURES")
+                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .foregroundStyle(.mint)
+                .padding(.top, 6)
+
+            synthSingleRow(
+                title: "Fist / Fingers (\(engine.handSnapshot.primaryHand.fingerCount))",
+                liveValue: Float(engine.handSnapshot.primaryHand.fingerCount) / 5.0,
+                current: engine.gestureMapping.fingerCountTarget
+            ) { synthPickerHandKind = 0 }
+
+            synthSingleRow(
+                title: "Hand Size",
+                liveValue: engine.handSnapshot.primaryHand.handSize,
+                current: engine.gestureMapping.handSizeTarget
+            ) { synthPickerHandKind = 1 }
+
+            synthSingleRow(
+                title: "Two-Hand Spread",
+                liveValue: engine.handSnapshot.twoHandSpread,
+                current: engine.gestureMapping.twoHandSpreadTarget
+            ) { synthPickerHandKind = 2 }
+        }
+    }
+
+    private func synthSingleRow(
+        title: String,
+        liveValue: Float,
+        current: GestureEffectTarget,
+        onTap: @escaping () -> Void
+    ) -> some View {
+        let clamped = max(Float(0), min(Float(1), liveValue))
+        return HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(width: 96, alignment: .leading)
+
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.10))
+                    Capsule()
+                        .fill(current == .off ? Color.white.opacity(0.3) : Color.cyan)
+                        .frame(width: max(2, g.size.width * CGFloat(clamped)))
+                }
+            }
+            .frame(height: 8)
+
+            Button(action: onTap) {
+                HStack(spacing: 3) {
+                    Text(current.rawValue)
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(current == .off ? Color.white.opacity(0.08) : Color.cyan.opacity(0.22), in: Capsule())
+                .foregroundStyle(current == .off ? .white.opacity(0.65) : .cyan)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11)
+                .stroke(current == .off ? Color.white.opacity(0.12) : Color.cyan.opacity(0.32), lineWidth: 0.8)
+        )
     }
 
     private var synthHandGesturesCard: some View {
@@ -2387,5 +2514,55 @@ private struct MIDISetupsSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+}
+
+private struct SynthEffectPickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let current: GestureEffectTarget
+    let onSelect: (GestureEffectTarget) -> Void
+
+    private static let synthTargets: [GestureEffectTarget] = [
+        .off, .filterCutoff, .resonance, .pitch, .echo, .reverb, .volume, .vibrato
+    ]
+
+    var body: some View {
+        NavigationStack {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(Self.synthTargets) { target in
+                    let active = target == current
+                    Button {
+                        onSelect(target)
+                        dismiss()
+                    } label: {
+                        Text(target.rawValue)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(active ? Color.cyan : Color.white.opacity(0.16), lineWidth: active ? 1.8 : 0.9)
+                            )
+                            .foregroundStyle(active ? .cyan : .white)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(Color(red: 0.02, green: 0.025, blue: 0.055))
+            .navigationTitle("\(title) → Synth Effect")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.fraction(0.45)])
+        .presentationDragIndicator(.visible)
     }
 }

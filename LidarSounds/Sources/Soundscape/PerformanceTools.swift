@@ -563,6 +563,8 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
         onCameraRequested?()
 
         let session = AVCaptureSession()
+        session.automaticallyConfiguresApplicationAudioSession = false
+        session.usesApplicationAudioSession = false
         session.sessionPreset = .low
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
               let input = try? AVCaptureDeviceInput(device: device),
@@ -599,7 +601,7 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
             if device.hasTorch, device.isTorchAvailable {
                 do {
                     try device.lockForConfiguration()
-                    try device.setTorchModeOn(level: 0.45)
+                    try device.setTorchModeOn(level: 0.60)
                     device.unlockForConfiguration()
                 } catch {}
             }
@@ -639,7 +641,7 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
     private func processPPGSample(red: Double, green: Double, timestamp: TimeInterval) {
         guard isRunning, source == .cameraFingerPPG else { return }
         redSignalLevel = red
-        let fingerOn = red > 0.35 && red > green * 1.65
+        let fingerOn = red > 0.25 && red > green * 1.40
         fingerDetected = fingerOn
 
         if !fingerOn {

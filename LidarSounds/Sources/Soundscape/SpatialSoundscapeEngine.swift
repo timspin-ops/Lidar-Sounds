@@ -345,6 +345,7 @@ enum SoundscapeMappingBuilder {
         }
 
         var arpCfg = config.arpeggiator
+        arpCfg.acidSlideEnabled = false
         arpCfg.bpm = max(55, min(195, bpmOverride ?? (useGlobal ? config.arpeggiator.bpm : voice.arpeggiatorBPM)))
         if !useGlobal {
             arpCfg.pattern = voice.arpeggiatorPattern
@@ -374,15 +375,28 @@ enum SoundscapeMappingBuilder {
             MusicalPitchMapper.frequencyToMIDI(baseFrequencyHz) + semiDelta
         )
         let stepID = stepEval.stepIndex &+ UInt32(voiceIndex * 10000) &+ 1
-        let gainScale = max(0.05, stepEval.gateGain / max(0.05, arpCfg.volume))
+        var gainScale = max(0.05, stepEval.gateGain / max(0.05, arpCfg.volume))
+
+        // True Magic Arpeggiator: when 2+ sounds are selected, swap between them step-by-step up and down the scale
+        if interplay {
+            let selectedIndices = config.synthVoices.indices.filter {
+                config.synthVoices[$0].enabled && config.synthVoices[$0].magicArpeggiatorEnabled
+            }
+            if selectedIndices.count > 1, let slotPos = selectedIndices.firstIndex(of: voiceIndex) {
+                let activeSlot = Int(stepEval.stepIndex) % selectedIndices.count
+                if activeSlot != slotPos {
+                    gainScale = 0.0
+                }
+            }
+        }
         return (
             frequencyHz,
             gainScale,
-            stepID,
+            gainScale > 0.001 ? stepID : nil,
             stepEval.cutoffHz,
             stepEval.resonance,
             stepEval.glideRate,
-            stepEval.isAccent
+            gainScale > 0.001 && stepEval.isAccent
         )
     }
 

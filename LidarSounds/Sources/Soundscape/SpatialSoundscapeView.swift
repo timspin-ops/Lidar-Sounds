@@ -1800,96 +1800,56 @@ struct SpatialSoundscapeView: View {
     }
 
     private func synthVoiceRow(_ voice: Binding<SynthVoiceConfig>) -> some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 6) {
-                Toggle("", isOn: voice.enabled)
-                    .labelsHidden()
-                    .tint(.cyan)
-                    .scaleEffect(0.86)
-                Text(voice.wrappedValue.name)
-                    .font(.system(size: 11, weight: .black, design: .monospaced))
-                    .frame(width: 52, alignment: .leading)
+        // Sleek 1-row frosted-glass sound strip
+        HStack(spacing: 6) {
+            Toggle("", isOn: voice.enabled)
+                .labelsHidden()
+                .tint(.cyan)
+                .scaleEffect(0.80)
+                .frame(width: 42)
+            Text(voice.wrappedValue.name)
+                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .foregroundStyle(voice.wrappedValue.enabled ? .white : .white.opacity(0.45))
+                .frame(width: 46, alignment: .leading)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            SelectionListButton(
+                title: "Sound",
+                selection: Binding(
+                    get: { voice.wrappedValue.engine },
+                    set: { engine.setSynthVoiceEngine(id: voice.wrappedValue.id, engine: $0) }
+                ),
+                options: SynthEngineType.allCases,
+                displayName: \.shortName
+            ) {
+                Text(voice.wrappedValue.engine.shortName)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                SelectionListButton(
-                    title: "Sound",
-                    selection: Binding(
-                        get: { voice.wrappedValue.engine },
-                        set: { engine.setSynthVoiceEngine(id: voice.wrappedValue.id, engine: $0) }
-                    ),
-                    options: SynthEngineType.allCases,
-                    displayName: \.shortName
-                ) {
-                    compactSelectorLabel(title: "SOUND", value: voice.wrappedValue.engine.shortName, tint: .cyan)
-                }
-                SelectionListButton(
-                    title: "Chord note",
-                    selection: Binding(
-                        get: { voice.wrappedValue.chordDegree },
-                        set: { degree in engine.updateSynthVoice(id: voice.wrappedValue.id) { $0.chordDegree = degree } }
-                    ),
-                    options: Array(0..<5),
-                    displayName: { ["ROOT", "3RD", "5TH", "7TH", "9TH"][$0] }
-                ) {
-                    compactSelectorLabel(
-                        title: "NOTE",
-                        value: ["ROOT", "3RD", "5TH", "7TH", "9TH"][max(0, min(4, voice.wrappedValue.chordDegree))],
-                        tint: .mint
-                    )
-                }
-                Spacer(minLength: 0)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(Color.cyan.opacity(0.18), in: Capsule())
+                    .foregroundStyle(.cyan)
             }
-
-            HStack(spacing: 7) {
-                Text("LEVEL")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.55))
-                Slider(value: voice.volume, in: 0...0.8)
-                    .tint(.cyan)
-                Button {
-                    engine.previewSynthVoice(id: voice.wrappedValue.id)
-                } label: {
-                    Label("TEST", systemImage: "play.fill")
-                        .font(.system(size: 11, weight: .black, design: .monospaced))
-                        .foregroundStyle(.mint)
-                }
-                .buttonStyle(.plain)
+            Slider(value: voice.volume, in: 0...0.8)
+                .tint(.cyan)
+            Button {
+                engine.previewSynthVoice(id: voice.wrappedValue.id)
+            } label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 10, weight: .black))
+                    .foregroundStyle(.mint)
+                    .padding(6)
+                    .background(Color.mint.opacity(0.16), in: Circle())
             }
-
-            if engine.mode == .expression {
-                HStack(spacing: 6) {
-                    SelectionListButton(
-                        title: "Trigger",
-                        selection: Binding(
-                            get: { voice.wrappedValue.expressionGate },
-                            set: { engine.setSynthVoiceGate(id: voice.wrappedValue.id, control: $0) }
-                        ),
-                        options: expressionControls(for: engine.sensorSource).map { Optional($0) } + [nil],
-                        displayName: { $0?.rawValue ?? "No gate (free run)" }
-                    ) {
-                        compactSelectorLabel(
-                            title: "TRIGGER",
-                            value: voice.wrappedValue.expressionGate?.rawValue ?? "No gate",
-                            tint: .mint
-                        )
-                    }
-                    if voice.wrappedValue.expressionGate != nil {
-                        Button(voice.wrappedValue.expressionGateWhenAbove ? "ABOVE" : "BELOW") {
-                            voice.expressionGateWhenAbove.wrappedValue.toggle()
-                        }
-                        .font(.system(size: 11, weight: .black, design: .monospaced))
-                        .foregroundStyle(.mint)
-                        Slider(value: voice.expressionGateThreshold, in: 0...1)
-                            .tint(.mint)
-                        Text("\(Int(voice.wrappedValue.expressionGateThreshold * 100))")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.mint)
-                    }
-                }
-            }
+            .buttonStyle(.plain)
         }
-        .padding(7)
-        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(voice.wrappedValue.enabled ? Color.cyan.opacity(0.32) : Color.white.opacity(0.10), lineWidth: 0.8)
+        )
     }
 
     private var synthVoiceMixerSection: some View {
@@ -2087,7 +2047,36 @@ struct SpatialSoundscapeView: View {
                 .font(.system(size: 10, weight: .black, design: .monospaced))
                 .tint(.mint)
             if engine.arpeggiator.enabled {
-                Toggle("Magic Arpeggiator (Blend Sounds)", isOn: Binding(
+                // Select ANY combination of Sounds 1, 2, 3, 4 for the Arpeggiator
+                HStack(spacing: 6) {
+                    Text("SOUNDS")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.65))
+                    ForEach(0..<min(4, engine.synthVoices.count), id: \.self) { idx in
+                        let selected = engine.synthVoices[idx].magicArpeggiatorEnabled && engine.synthVoices[idx].enabled
+                        Button {
+                            let id = engine.synthVoices[idx].id
+                            engine.updateSynthVoice(id: id) { v in
+                                if v.magicArpeggiatorEnabled && v.enabled {
+                                    v.magicArpeggiatorEnabled = false
+                                } else {
+                                    v.enabled = true
+                                    v.magicArpeggiatorEnabled = true
+                                }
+                            }
+                        } label: {
+                            Text("\(idx + 1)")
+                                .font(.system(size: 10, weight: .black, design: .monospaced))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(selected ? Color.mint : Color.white.opacity(0.09), in: Capsule())
+                                .foregroundStyle(selected ? .black : .white)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Toggle("Magic Arpeggiator (Swap Selected Sounds)", isOn: Binding(
                     get: { engine.arpeggiator.interplayEnabled },
                     set: { value in engine.updateArpeggiator { $0.interplayEnabled = value } }
                 ))
@@ -2191,17 +2180,12 @@ struct SpatialSoundscapeView: View {
                         set: { value in engine.updateArpeggiator { $0.evolveAmount = Float(value) } }
                     ), in: 0...1)
                     .tint(.mint)
-                    Toggle("ACID SLIDE", isOn: Binding(
-                        get: { engine.arpeggiator.acidSlideEnabled },
-                        set: { value in engine.updateArpeggiator { $0.acidSlideEnabled = value } }
-                    ))
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .tint(.cyan)
                 }
             }
         }
-        .padding(8)
-        .background(Color.mint.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+        .padding(9)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.mint.opacity(0.28), lineWidth: 0.8))
     }
 
     private var handCalibrationPanel: some View {
