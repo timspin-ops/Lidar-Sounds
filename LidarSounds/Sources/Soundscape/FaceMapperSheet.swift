@@ -1554,7 +1554,7 @@ private struct MIDIRowTableSection: View {
                     Spacer()
 
                     if trainingSource != nil {
-                        Button("STOP LEARN") {
+                        Button("EXIT SOLO") {
                             trainingSource = nil
                             output.stopTrainingSweep()
                         }
@@ -1793,7 +1793,7 @@ private struct MIDIRowTableSection: View {
                 Button {
                     toggleTrain(for: src, rule: rule)
                 } label: {
-                    Text(isTraining ? "TRAIN ●" : "TRAIN")
+                    Text(isTraining ? "SOLO ●" : "SOLO")
                         .font(.system(size: 10, weight: .black, design: .monospaced))
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 9)
@@ -1964,7 +1964,7 @@ private struct MIDIRowTableSection: View {
                 Button {
                     toggleTrain(for: rule.source, rule: rule)
                 } label: {
-                    Text(isTraining ? "LEARN ●" : "LEARN")
+                    Text(isTraining ? "SOLO ●" : "SOLO")
                         .font(.system(size: 8, weight: .black, design: .monospaced))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)

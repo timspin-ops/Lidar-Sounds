@@ -97,18 +97,16 @@ struct SpatialSoundscapeView: View {
                     .buttonStyle(.plain)
                 } else {
                     topBar
-                    if activeTab == .synth {
-                        modeSelectorBar
-                            .simultaneousGesture(
-                                DragGesture(minimumDistance: 24).onEnded { value in
-                                    if value.translation.height < -24 {
-                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                                            controlsCollapsed = true
-                                        }
+                    modeSelectorBar
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 24).onEnded { value in
+                                if value.translation.height < -24 {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                        controlsCollapsed = true
                                     }
                                 }
-                            )
-                    }
+                            }
+                        )
                     sensorContextBar
                 }
                 Spacer(minLength: 0)
@@ -169,9 +167,16 @@ struct SpatialSoundscapeView: View {
             }
         }
         .onChange(of: activeTab) { _, tab in
-            engine.controllerOnly = tab == .controller
-            if tab == .controller && !engine.externalOutput.midiEnabled && !engine.externalOutput.oscEnabled {
-                showConnectionWizard = true
+            let isMIDI = (tab == .controller)
+            engine.controllerOnly = isMIDI
+            if isMIDI {
+                consoleExpanded = true
+                engine.externalOutput.refreshDestinations()
+                if !engine.externalOutput.midiEnabled && !engine.externalOutput.oscEnabled {
+                    showConnectionWizard = true
+                }
+            } else {
+                engine.externalOutput.allNotesOff()
             }
         }
         .onChange(of: engine.sensorSource) { _, sensor in
@@ -1129,6 +1134,17 @@ struct SpatialSoundscapeView: View {
             .accessibilityLabel(engine.isMuted ? "Resume sound and MIDI" : "Stop sound and MIDI")
 
             Menu {
+                Button {
+                    showConnectionWizard = true
+                } label: {
+                    Label("Connection & MIDI Setup", systemImage: "antenna.radiowaves.left.and.right")
+                }
+                Button {
+                    showHeartClockSheet = true
+                } label: {
+                    Label("Heartbeat MIDI Clock", systemImage: "heart.fill")
+                }
+                Divider()
                 Button {
                     engine.randomizeSetup()
                 } label: {
