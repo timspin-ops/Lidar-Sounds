@@ -3504,247 +3504,18 @@ private struct HeartRateRackSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    // OLED BPM Readout Panel
-                    HStack(spacing: 12) {
-                        Image(systemName: "heart.fill")
-                            .font(.system(size: 30, weight: .bold))
-                            .foregroundStyle(heartClock.beatFlash ? .red : .pink.opacity(0.75))
-                            .scaleEffect(heartClock.beatFlash ? 1.18 : 1.0)
-                            .animation(.easeOut(duration: 0.08), value: heartClock.beatFlash)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("HEARTBEAT · MIDI CLOCK (24 PPQN)")
-                                .font(.system(size: 9, weight: .black, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.5))
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(heartClock.hasLiveReading ? "\(Int(heartClock.effectiveBPM.rounded())) BPM" : "-- BPM")
-                                    .font(.system(size: 28, weight: .black, design: .monospaced))
-                                    .foregroundStyle(heartClock.hasLiveReading ? .mint : .orange)
-                                if heartClock.hasLiveReading {
-                                    Text("HR \(Int(heartClock.liveBPM.rounded())) · \(heartClock.detectedBeatsCount) beats")
-                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(.cyan)
-                                }
-                            }
-                            Text("\(heartClock.trackingState.rawValue) · \(heartClock.statusMessage)")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundStyle(heartClock.trackingState == .locked ? .mint : .yellow)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(12)
-                    .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pink.opacity(0.35), lineWidth: 1))
-
-                    // Live PPG Pulse Trace (visually proves it is reading YOUR real heartbeat)
+                    oledHeaderCard
                     if heartClock.isRunning {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("LIVE PULSE SIGNAL")
-                                    .font(.system(size: 9, weight: .black, design: .monospaced))
-                                    .foregroundStyle(.pink)
-                                Spacer()
-                                Text(heartClock.hasLiveReading ? "REAL HEARTBEAT LOCKED" : "WAITING FOR REAL BEATS...")
-                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(heartClock.hasLiveReading ? .mint : .orange)
-                            }
-                            GeometryReader { g in
-                                let pts = heartClock.pulseWaveform
-                                let w = max(1, g.size.width)
-                                let h = max(1, g.size.height)
-                                Path { p in
-                                    guard pts.count > 1 else { return }
-                                    for i in pts.indices {
-                                        let x = w * CGFloat(i) / CGFloat(pts.count - 1)
-                                        let y = h * 0.5 - CGFloat(pts[i]) * (h * 0.42)
-                                        if i == 0 { p.move(to: CGPoint(x: x, y: y)) }
-                                        else { p.addLine(to: CGPoint(x: x, y: y)) }
-                                    }
-                                }
-                                .stroke(Color.pink, lineWidth: 2)
-                            }
-                            .frame(height: 34)
-                        }
-                        .padding(9)
-                        .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.pink.opacity(0.28), lineWidth: 0.8))
+                        livePulseWaveCard
                     }
-
-                    // Resting Heartbeat -> Target Base BPM Calibration
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("CALIBRATE RESTING HR → BASE BPM")
-                                .font(.system(size: 10, weight: .black, design: .monospaced))
-                                .foregroundStyle(.cyan)
-                            Spacer()
-                            Text("\(Int(heartClock.targetBaseBPM.rounded())) BPM")
-                                .font(.system(size: 12, weight: .black, design: .monospaced))
-                                .foregroundStyle(.mint)
-                        }
-                        Slider(value: Binding(
-                            get: { heartClock.targetBaseBPM },
-                            set: { heartClock.setTargetBaseBPM($0) }
-                        ), in: 60...180, step: 1)
-                        .tint(.cyan)
-                        HStack(spacing: 8) {
-                            Button {
-                                heartClock.calibrateRestingHeartRate()
-                            } label: {
-                                Text(heartClock.calibratedRestingHR != nil
-                                     ? "RE-CALIBRATE (\(Int(heartClock.calibratedRestingHR!.rounded()))→\(Int(heartClock.targetBaseBPM.rounded())))"
-                                     : "SET MY PULSE = \(Int(heartClock.targetBaseBPM.rounded())) BPM")
-                                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 9)
-                                    .background(heartClock.hasLiveReading ? Color.cyan.opacity(0.24) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-                                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(heartClock.hasLiveReading ? Color.cyan : Color.white.opacity(0.15), lineWidth: 1))
-                                    .foregroundStyle(heartClock.hasLiveReading ? .cyan : .white.opacity(0.45))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!heartClock.hasLiveReading)
-
-                            if heartClock.calibratedRestingHR != nil {
-                                Button("RESET") {
-                                    heartClock.clearCalibration()
-                                }
-                                .font(.system(size: 10, weight: .black, design: .monospaced))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 9)
-                                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
-                                .foregroundStyle(.white)
-                            }
-                        }
-                        Text("Locks your resting pulse to your chosen Base BPM (e.g. 120). As your heart speeds up or slows down, the tempo rises and falls proportionally.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.68))
-                    }
-                    .padding(10)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
-
+                    calibrationCard
                     if heartClock.isRunning && heartClock.source == .cameraFingerPPG && heartClock.trackingState != .holdFreewheel {
-                        Button {
-                            heartClock.holdAndResumeGestures()
-                        } label: {
-                            Text("HOLD TEMPO & RESUME FACE / HAND GESTURES")
-                                .font(.system(size: 11, weight: .black, design: .monospaced))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(Color.yellow.opacity(0.22), in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.yellow, lineWidth: 1))
-                                .foregroundStyle(.yellow)
-                        }
-                        .buttonStyle(.plain)
+                        resumeGesturesButton
                     }
-
-                    // Source selector (hardware rack buttons)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("HEART RATE SOURCE")
-                            .font(.system(size: 9, weight: .black, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.6))
-                        ForEach(HeartRateSource.allCases) { src in
-                            let selected = heartClock.source == src
-                            Button {
-                                heartClock.source = src
-                                if heartClock.isRunning { heartClock.start() }
-                            } label: {
-                                HStack {
-                                    Circle()
-                                        .fill(selected ? Color.cyan : Color.white.opacity(0.2))
-                                        .frame(width: 8, height: 8)
-                                    Text(src.rawValue)
-                                        .font(.system(size: 11, weight: .black, design: .monospaced))
-                                    Spacer()
-                                    if selected {
-                                        Text("SELECTED")
-                                            .font(.system(size: 9, weight: .black, design: .monospaced))
-                                            .foregroundStyle(.cyan)
-                                    }
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 9)
-                                .background(selected ? Color.cyan.opacity(0.18) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(selected ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1))
-                                .foregroundStyle(.white)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    // Multiplier & Output switches
-                    HStack(spacing: 8) {
-                        Button {
-                            heartClock.setMultiplier(1.0)
-                        } label: {
-                            Text("×1 BPM")
-                                .font(.system(size: 10, weight: .black, design: .monospaced))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(heartClock.tempoMultiplier == 1.0 ? Color.cyan.opacity(0.24) : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(heartClock.tempoMultiplier == 1.0 ? Color.cyan : Color.white.opacity(0.16), lineWidth: 1))
-                                .foregroundStyle(heartClock.tempoMultiplier == 1.0 ? .cyan : .white)
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            heartClock.setMultiplier(2.0)
-                        } label: {
-                            Text("×2 EDM")
-                                .font(.system(size: 10, weight: .black, design: .monospaced))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(heartClock.tempoMultiplier == 2.0 ? Color.cyan.opacity(0.24) : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(heartClock.tempoMultiplier == 2.0 ? Color.cyan : Color.white.opacity(0.16), lineWidth: 1))
-                                .foregroundStyle(heartClock.tempoMultiplier == 2.0 ? .cyan : .white)
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Toggle("Send MIDI Clock (0xF8) to External Synths", isOn: Binding(
-                        get: { heartClock.clockEnabled },
-                        set: { heartClock.setClockEnabled($0) }
-                    ))
-                    .font(.system(size: 11, weight: .bold))
-                    .tint(.mint)
-
-                    Toggle("Sync Built-In Arpeggiator Tempo", isOn: $heartClock.syncArpeggiator)
-                        .font(.system(size: 11, weight: .bold))
-                        .tint(.cyan)
-
-                    Button {
-                        if heartClock.isRunning {
-                            heartClock.stop()
-                        } else {
-                            heartClock.start()
-                        }
-                    } label: {
-                        Text(heartClock.isRunning ? "STOP HEARTBEAT CLOCK" : "START HEARTBEAT CLOCK")
-                            .font(.system(size: 12, weight: .black, design: .monospaced))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(heartClock.isRunning ? Color.red.opacity(0.28) : Color.mint.opacity(0.26), in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(heartClock.isRunning ? Color.red : Color.mint, lineWidth: 1.2))
-                            .foregroundStyle(heartClock.isRunning ? .red : .mint)
-                    }
-                    .buttonStyle(.plain)
-
-                    // Clear instructions for Apple Watch Workout + BLE + Finger PPG
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("HOW TO USE")
-                            .font(.system(size: 9, weight: .black, design: .monospaced))
-                            .foregroundStyle(.cyan)
-                        Text("• Apple Watch (Health): Start any Workout on your Apple Watch (e.g. Other or Mind & Body) so watchOS streams live heart rate every ~5 seconds. Without an active Workout, Watch only updates every few minutes.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.78))
-                        Text("• BLE Watch / Strap: Connects automatically to any Bluetooth Heart Rate strap (Polar, Garmin, Wahoo) or Apple Watch running a BLE broadcaster app like HeartCast for 1-second live BPM.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.78))
-                        Text("• Camera Finger PPG: Rest fingertip gently over the rear camera lens. If you lift your finger, MIDI Clock safely holds your last BPM (Freewheel) and re-locks smoothly when you place it back.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.78))
-                    }
-                    .padding(10)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+                    sourceSelectorCard
+                    multiplierRow
+                    outputControlsSection
+                    howToUseCard
                 }
                 .padding(16)
             }
@@ -3758,5 +3529,260 @@ private struct HeartRateRackSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var oledHeaderCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "heart.fill")
+                .font(.system(size: 30, weight: .bold))
+                .foregroundStyle(heartClock.beatFlash ? .red : .pink.opacity(0.75))
+                .scaleEffect(heartClock.beatFlash ? 1.18 : 1.0)
+                .animation(.easeOut(duration: 0.08), value: heartClock.beatFlash)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("HEARTBEAT · MIDI CLOCK (24 PPQN)")
+                    .font(.system(size: 9, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.5))
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(heartClock.hasLiveReading ? "\(Int(heartClock.effectiveBPM.rounded())) BPM" : "-- BPM")
+                        .font(.system(size: 28, weight: .black, design: .monospaced))
+                        .foregroundStyle(heartClock.hasLiveReading ? .mint : .orange)
+                    if heartClock.hasLiveReading {
+                        Text("HR \(Int(heartClock.liveBPM.rounded())) · \(heartClock.detectedBeatsCount) beats")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.cyan)
+                    }
+                }
+                Text("\(heartClock.trackingState.rawValue) · \(heartClock.statusMessage)")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(heartClock.trackingState == .locked ? .mint : .yellow)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pink.opacity(0.35), lineWidth: 1))
+    }
+
+    private var livePulseWaveCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("LIVE PULSE SIGNAL")
+                    .font(.system(size: 9, weight: .black, design: .monospaced))
+                    .foregroundStyle(.pink)
+                Spacer()
+                Text(heartClock.hasLiveReading ? "REAL HEARTBEAT LOCKED" : "WAITING FOR REAL BEATS...")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(heartClock.hasLiveReading ? .mint : .orange)
+            }
+            GeometryReader { g in
+                let pts = heartClock.pulseWaveform
+                let w = max(1, g.size.width)
+                let h = max(1, g.size.height)
+                Path { p in
+                    guard pts.count > 1 else { return }
+                    for i in pts.indices {
+                        let x = w * CGFloat(i) / CGFloat(pts.count - 1)
+                        let y = h * 0.5 - CGFloat(pts[i]) * (h * 0.42)
+                        if i == 0 { p.move(to: CGPoint(x: x, y: y)) }
+                        else { p.addLine(to: CGPoint(x: x, y: y)) }
+                    }
+                }
+                .stroke(Color.pink, lineWidth: 2)
+            }
+            .frame(height: 34)
+        }
+        .padding(9)
+        .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.pink.opacity(0.28), lineWidth: 0.8))
+    }
+
+    private var calibrationCard: some View {
+        let baseBPMInt = Int(heartClock.targetBaseBPM.rounded())
+        let calTitle: String
+        if let restHR = heartClock.calibratedRestingHR {
+            calTitle = "RE-CALIBRATE (\(Int(restHR.rounded()))→\(baseBPMInt))"
+        } else {
+            calTitle = "SET MY PULSE = \(baseBPMInt) BPM"
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("CALIBRATE RESTING HR → BASE BPM")
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.cyan)
+                Spacer()
+                Text("\(baseBPMInt) BPM")
+                    .font(.system(size: 12, weight: .black, design: .monospaced))
+                    .foregroundStyle(.mint)
+            }
+            Slider(value: Binding(
+                get: { heartClock.targetBaseBPM },
+                set: { heartClock.setTargetBaseBPM($0) }
+            ), in: 60...180, step: 1)
+            .tint(.cyan)
+            HStack(spacing: 8) {
+                Button {
+                    heartClock.calibrateRestingHeartRate()
+                } label: {
+                    Text(calTitle)
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(heartClock.hasLiveReading ? Color.cyan.opacity(0.24) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(heartClock.hasLiveReading ? Color.cyan : Color.white.opacity(0.15), lineWidth: 1))
+                        .foregroundStyle(heartClock.hasLiveReading ? .cyan : .white.opacity(0.45))
+                }
+                .buttonStyle(.plain)
+                .disabled(!heartClock.hasLiveReading)
+
+                if heartClock.calibratedRestingHR != nil {
+                    Button("RESET") {
+                        heartClock.clearCalibration()
+                    }
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
+                    .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+                    .foregroundStyle(.white)
+                }
+            }
+            Text("Locks your resting pulse to your chosen Base BPM (e.g. 120). As your heart speeds up or slows down, the tempo rises and falls proportionally.")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.68))
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private var resumeGesturesButton: some View {
+        Button {
+            heartClock.holdAndResumeGestures()
+        } label: {
+            Text("HOLD TEMPO & RESUME FACE / HAND GESTURES")
+                .font(.system(size: 11, weight: .black, design: .monospaced))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(Color.yellow.opacity(0.22), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.yellow, lineWidth: 1))
+                .foregroundStyle(.yellow)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var sourceSelectorCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("HEART RATE SOURCE")
+                .font(.system(size: 9, weight: .black, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.6))
+            ForEach(HeartRateSource.allCases) { src in
+                let selected = heartClock.source == src
+                Button {
+                    heartClock.source = src
+                    if heartClock.isRunning { heartClock.start() }
+                } label: {
+                    HStack {
+                        Circle()
+                            .fill(selected ? Color.cyan : Color.white.opacity(0.2))
+                            .frame(width: 8, height: 8)
+                        Text(src.rawValue)
+                            .font(.system(size: 11, weight: .black, design: .monospaced))
+                        Spacer()
+                        if selected {
+                            Text("SELECTED")
+                                .font(.system(size: 9, weight: .black, design: .monospaced))
+                                .foregroundStyle(.cyan)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
+                    .background(selected ? Color.cyan.opacity(0.18) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(selected ? Color.cyan : Color.white.opacity(0.14), lineWidth: 1))
+                    .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var multiplierRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                heartClock.setMultiplier(1.0)
+            } label: {
+                Text("×1 BPM")
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(heartClock.tempoMultiplier == 1.0 ? Color.cyan.opacity(0.24) : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(heartClock.tempoMultiplier == 1.0 ? Color.cyan : Color.white.opacity(0.16), lineWidth: 1))
+                    .foregroundStyle(heartClock.tempoMultiplier == 1.0 ? .cyan : .white)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                heartClock.setMultiplier(2.0)
+            } label: {
+                Text("×2 EDM")
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(heartClock.tempoMultiplier == 2.0 ? Color.cyan.opacity(0.24) : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(heartClock.tempoMultiplier == 2.0 ? Color.cyan : Color.white.opacity(0.16), lineWidth: 1))
+                    .foregroundStyle(heartClock.tempoMultiplier == 2.0 ? .cyan : .white)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var outputControlsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("Send MIDI Clock (0xF8) to External Synths", isOn: Binding(
+                get: { heartClock.clockEnabled },
+                set: { heartClock.setClockEnabled($0) }
+            ))
+            .font(.system(size: 11, weight: .bold))
+            .tint(.mint)
+
+            Toggle("Sync Built-In Arpeggiator Tempo", isOn: $heartClock.syncArpeggiator)
+                .font(.system(size: 11, weight: .bold))
+                .tint(.cyan)
+
+            Button {
+                if heartClock.isRunning {
+                    heartClock.stop()
+                } else {
+                    heartClock.start()
+                }
+            } label: {
+                Text(heartClock.isRunning ? "STOP HEARTBEAT CLOCK" : "START HEARTBEAT CLOCK")
+                    .font(.system(size: 12, weight: .black, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(heartClock.isRunning ? Color.red.opacity(0.28) : Color.mint.opacity(0.26), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(heartClock.isRunning ? Color.red : Color.mint, lineWidth: 1.2))
+                    .foregroundStyle(heartClock.isRunning ? .red : .mint)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var howToUseCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("HOW TO USE")
+                .font(.system(size: 9, weight: .black, design: .monospaced))
+                .foregroundStyle(.cyan)
+            Text("• Apple Watch (Health): Start any Workout on your Apple Watch (e.g. Other or Mind & Body) so watchOS streams live heart rate every ~5 seconds. Without an active Workout, Watch only updates every few minutes.")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.78))
+            Text("• BLE Watch / Strap: Connects automatically to any Bluetooth Heart Rate strap (Polar, Garmin, Wahoo) or Apple Watch running a BLE broadcaster app like HeartCast for 1-second live BPM.")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.78))
+            Text("• Camera Finger PPG: Rest fingertip gently over the rear camera lens. Lift your finger after locking to HOLD your tempo and immediately resume Face/Hand/LiDAR gestures.")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.78))
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
     }
 }

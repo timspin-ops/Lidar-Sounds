@@ -80,7 +80,8 @@ jobs:
           BUNDLE_ID="${BUNDLE_ID:-com.timspinops.lidarsounds}"
           BUILD_NUM="${{ github.run_number }}"
 
-          xcodebuild archive \
+          set -o pipefail
+          if ! xcodebuild archive \
             -project LidarSounds.xcodeproj \
             -scheme LidarSounds \
             -configuration Release \
@@ -92,7 +93,11 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
             MARKETING_VERSION="$MARKETING_VER" \
-            CURRENT_PROJECT_VERSION="$BUILD_NUM"
+            CURRENT_PROJECT_VERSION="$BUILD_NUM" 2>&1 | tee "$RUNNER_TEMP/archive.log"; then
+            echo "=== COMPILER ERRORS ==="
+            grep -E ": error:" "$RUNNER_TEMP/archive.log" | tail -n 30 || true
+            exit 65
+          fi
 
       - name: Cloud Sign & Upload to TestFlight
         run: |
