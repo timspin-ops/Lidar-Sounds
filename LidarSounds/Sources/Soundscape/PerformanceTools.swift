@@ -258,8 +258,13 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
     @Published var clockEnabled: Bool = true
     @Published var syncArpeggiator: Bool = true
     @Published var tempoMultiplier: Double = 1.0 // 1.0 or 2.0
-    @Published private(set) var liveBPM: Double = 72.0
-    @Published private(set) var effectiveBPM: Double = 72.0
+    @Published var targetBaseBPM: Double = 120.0
+    @Published var calibratedRestingHR: Double? = nil
+    @Published private(set) var hasLiveReading: Bool = false
+    @Published private(set) var detectedBeatsCount: Int = 0
+    @Published private(set) var pulseWaveform: [Float] = Array(repeating: 0, count: 44)
+    @Published private(set) var liveBPM: Double = 0
+    @Published private(set) var effectiveBPM: Double = 120.0
     @Published private(set) var trackingState: HeartRateTrackingState = .idle
     @Published private(set) var statusMessage: String = "Select a source and tap START"
     @Published private(set) var connectedDeviceName: String = ""
@@ -267,6 +272,7 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
 
     var onClockByte: ((UInt8) -> Void)?
     var onEffectiveBPMChanged: ((Float) -> Void)?
+    var onCameraReleased: (() -> Void)?
 
     // MIDI Clock 24 PPQN timer
     private var clockTimer: DispatchSourceTimer?
@@ -302,6 +308,9 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
     func start() {
         stop()
         isRunning = true
+        hasLiveReading = false
+        detectedBeatsCount = 0
+        pulseWaveform = Array(repeating: 0, count: 44)
         trackingState = .searching
         switch source {
         case .bleHeartRate:
@@ -318,6 +327,7 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
     }
 
     func stop() {
+        let hadCamera = captureSession != nil
         isRunning = false
         stopClockTimer(sendStop: true)
         stopBLEHeartRate()
@@ -326,11 +336,46 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
         trackingState = .idle
         statusMessage = "Stopped"
         connectedDeviceName = ""
+        if hadCamera {
+            onCameraReleased?()
+        }
+    }
+
+    /// Releases the rear camera so Face/Hand/LiDAR tracking resumes while MIDI Clock holds the locked BPM.
+    func holdAndResumeGestures() {
+        guard isRunning, source == .cameraFingerPPG else { return }
+        stopCameraPPG()
+        trackingState = .holdFreewheel
+        statusMessage = String(format: "Holding %.0f BPM — Face/Hand/LiDAR active", effectiveBPM)
+        onCameraReleased?()
+    }
+
+    func calibrateRestingHeartRate() {
+        guard hasLiveReading, liveBPM >= 40 else { return }
+        calibratedRestingHR = liveBPM
+        applySmoothedBPM(liveBPM, immediate: true)
+    }
+
+    func clearCalibration() {
+        calibratedRestingHR = nil
+        if hasLiveReading {
+            applySmoothedBPM(liveBPM, immediate: true)
+        }
+    }
+
+    func setTargetBaseBPM(_ bpm: Double) {
+        targetBaseBPM = max(60.0, min(180.0, bpm))
+        if hasLiveReading, calibratedRestingHR != nil {
+            applySmoothedBPM(liveBPM, immediate: true)
+        }
     }
 
     func setMultiplier(_ mult: Double) {
         tempoMultiplier = mult
-        applySmoothedBPM(liveBPM, immediate: true)
+        calibratedRestingHR = nil
+        if hasLiveReading {
+            applySmoothedBPM(liveBPM, immediate: true)
+        }
     }
 
     func setClockEnabled(_ enabled: Bool) {
@@ -347,14 +392,32 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
 
     private func applySmoothedBPM(_ measured: Double, immediate: Bool = false) {
         let clamped = max(42.0, min(190.0, measured))
-        liveBPM = immediate ? clamped : (liveBPM * 0.84 + clamped * 0.16)
-        let eff = max(45.0, min(195.0, liveBPM * tempoMultiplier))
+        if !hasLiveReading || immediate {
+            liveBPM = clamped
+        } else {
+            liveBPM = liveBPM * 0.82 + clamped * 0.18
+        }
+        hasLiveReading = true
+        let eff: Double
+        if let restHR = calibratedRestingHR, restHR >= 40 {
+            eff = max(45.0, min(195.0, targetBaseBPM * (liveBPM / restHR)))
+        } else {
+            eff = max(45.0, min(195.0, liveBPM * tempoMultiplier))
+        }
         effectiveBPM = eff
         if syncArpeggiator {
             onEffectiveBPMChanged?(Float(eff))
         }
         if isRunning && clockEnabled && abs(eff - currentTimerBPM) >= 0.4 {
             restartClockTimer(bpm: eff)
+        }
+    }
+
+    private func triggerRealBeatPulse() {
+        detectedBeatsCount &+= 1
+        beatFlash = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) { [weak self] in
+            self?.beatFlash = false
         }
     }
 
@@ -372,11 +435,8 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
                 guard let self, self.isRunning, self.clockEnabled else { return }
                 self.onClockByte?(0xF8)
                 self.clockTickCounter &+= 1
-                if self.clockTickCounter % 24 == 0 {
-                    self.beatFlash = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
-                        self?.beatFlash = false
-                    }
+                if self.clockTickCounter % 24 == 0 && !self.hasLiveReading {
+                    self.beatFlash = false
                 }
             }
         }
@@ -460,6 +520,7 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
             self.trackingState = .locked
             self.connectedDeviceName = "Apple Watch (Health)"
             self.statusMessage = String(format: "Watch live: %.0f BPM", bpm)
+            self.triggerRealBeatPulse()
             self.applySmoothedBPM(bpm)
         }
     }
@@ -557,18 +618,17 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
         if !fingerOn {
             if trackingState != .holdFreewheel {
                 trackingState = .holdFreewheel
-                statusMessage = String(format: "Finger lifted — HOLDING %.0f BPM", effectiveBPM)
+                statusMessage = hasLiveReading
+                    ? String(format: "Finger lifted — HOLDING %.0f BPM (gestures resumed)", effectiveBPM)
+                    : "Place fingertip over rear camera lens"
                 ppgRecentIBIs.removeAll()
                 ppgSettlingStart = 0
                 ppgMean = 0
                 ppgLastPeakTime = 0
-                ppgTorchIdleTimer?.invalidate()
-                ppgTorchIdleTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: false) { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.trackingState == .holdFreewheel,
-                              let dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else { return }
-                        self.setTorch(device: dev, on: false)
-                    }
+                if hasLiveReading {
+                    // Release rear camera immediately on finger lift so Face/Hand/LiDAR tracking resumes
+                    stopCameraPPG()
+                    onCameraReleased?()
                 }
             }
             return
@@ -599,8 +659,14 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
         ppgBandpassPrevIn = centered
         ppgBandpassPrevOut = filtered
 
+        // Push live filtered PPG sample into visible waveform ring
+        let normWave = Float(max(-1.0, min(1.0, filtered * 120.0)))
+        if pulseWaveform.count >= 44 { pulseWaveform.removeFirst() }
+        pulseWaveform.append(normWave)
+
         let isRising = filtered > ppgPrevFiltered
         if ppgWasRising && !isRising && ppgPrevFiltered > 0.0012 {
+            triggerRealBeatPulse()
             if ppgLastPeakTime > 0 {
                 let ibi = timestamp - ppgLastPeakTime
                 if ibi >= 0.33 && ibi <= 1.45 {
@@ -614,6 +680,8 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
                         connectedDeviceName = "Rear Camera PPG"
                         statusMessage = String(format: "Live pulse locked: %.0f BPM", bpm)
                         applySmoothedBPM(bpm)
+                    } else {
+                        statusMessage = "Reading real pulse (\(ppgRecentIBIs.count)/3 beats)..."
                     }
                 }
             }
@@ -704,6 +772,7 @@ extension HeartRateClockEngine: CBCentralManagerDelegate, CBPeripheralDelegate {
             guard let self, self.isRunning, self.source == .bleHeartRate else { return }
             self.trackingState = .locked
             self.statusMessage = String(format: "BLE live: %.0f BPM", bpm)
+            self.triggerRealBeatPulse()
             self.applySmoothedBPM(bpm)
         }
     }
