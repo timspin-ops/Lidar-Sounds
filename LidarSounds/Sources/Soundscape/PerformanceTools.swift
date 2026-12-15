@@ -269,9 +269,12 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
     @Published private(set) var statusMessage: String = "Select a source and tap START"
     @Published private(set) var connectedDeviceName: String = ""
     @Published private(set) var beatFlash: Bool = false
+    @Published private(set) var fingerDetected: Bool = false
+    @Published private(set) var redSignalLevel: Double = 0
 
     var onClockByte: ((UInt8) -> Void)?
     var onEffectiveBPMChanged: ((Float) -> Void)?
+    var onCameraRequested: (() -> Void)?
     var onCameraReleased: (() -> Void)?
 
     // MIDI Clock 24 PPQN timer
@@ -345,8 +348,15 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
     func holdAndResumeGestures() {
         guard isRunning, source == .cameraFingerPPG else { return }
         stopCameraPPG()
-        trackingState = .holdFreewheel
-        statusMessage = String(format: "Holding %.0f BPM — Face/Hand/LiDAR active", effectiveBPM)
+        if hasLiveReading {
+            trackingState = .holdFreewheel
+            statusMessage = String(format: "Holding %.0f BPM — Face/Hand/LiDAR active", effectiveBPM)
+        } else {
+            isRunning = false
+            stopClockTimer(sendStop: true)
+            trackingState = .idle
+            statusMessage = "Camera closed — TrueDepth resumed"
+        }
         onCameraReleased?()
     }
 
@@ -545,7 +555,12 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
         ppgBandpassPrevOut = 0
         ppgLastPeakTime = 0
         ppgSettlingStart = 0
-        statusMessage = "Place fingertip gently over rear camera lens"
+        fingerDetected = false
+        redSignalLevel = 0
+        statusMessage = "Cover the Main 1× lens (top-left, next to flash) lightly"
+
+        // Pause ARKit first so iOS releases the camera hardware before AVCaptureSession opens
+        onCameraRequested?()
 
         let session = AVCaptureSession()
         session.sessionPreset = .low
@@ -553,7 +568,8 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
             trackingState = .holdFreewheel
-            statusMessage = "Rear camera busy — holding last BPM"
+            statusMessage = "Rear camera busy — TrueDepth resumed"
+            onCameraReleased?()
             return
         }
         session.addInput(input)
@@ -569,15 +585,24 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
         output.setSampleBufferDelegate(delegate, queue: captureQueue)
         guard session.canAddOutput(output) else {
             trackingState = .holdFreewheel
-            statusMessage = "Camera output unavailable — holding BPM"
+            statusMessage = "Camera output unavailable — TrueDepth resumed"
+            onCameraReleased?()
             return
         }
         session.addOutput(output)
         ppgDelegate = delegate
         captureSession = session
-        setTorch(device: device, on: true)
-        captureQueue.async {
+
+        // Wait briefly for ARKit pause to settle, start AVCaptureSession FIRST, then enable torch
+        captureQueue.asyncAfter(deadline: .now() + 0.18) {
             session.startRunning()
+            if device.hasTorch, device.isTorchAvailable {
+                do {
+                    try device.lockForConfiguration()
+                    try device.setTorchModeOn(level: 0.45)
+                    device.unlockForConfiguration()
+                } catch {}
+            }
         }
         #endif
     }
@@ -613,7 +638,9 @@ final class HeartRateClockEngine: NSObject, ObservableObject {
 
     private func processPPGSample(red: Double, green: Double, timestamp: TimeInterval) {
         guard isRunning, source == .cameraFingerPPG else { return }
-        let fingerOn = red > 0.42 && red > green * 1.9
+        redSignalLevel = red
+        let fingerOn = red > 0.35 && red > green * 1.65
+        fingerDetected = fingerOn
 
         if !fingerOn {
             if trackingState != .holdFreewheel {

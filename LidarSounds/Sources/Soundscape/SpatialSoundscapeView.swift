@@ -150,6 +150,9 @@ struct SpatialSoundscapeView: View {
             heartClock.onEffectiveBPMChanged = { [weak engine] bpm in
                 engine?.updateArpeggiator { $0.bpm = bpm }
             }
+            heartClock.onCameraRequested = { [weak engine] in
+                engine?.arSession.pause()
+            }
             heartClock.onCameraReleased = { [weak engine] in
                 engine?.start()
             }
@@ -3505,6 +3508,9 @@ private struct HeartRateRackSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     oledHeaderCard
+                    if heartClock.source == .cameraFingerPPG {
+                        cameraLensGuideCard
+                    }
                     if heartClock.isRunning {
                         livePulseWaveCard
                     }
@@ -3529,6 +3535,12 @@ private struct HeartRateRackSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        .onDisappear {
+            // Always release rear camera PPG when leaving the sheet so TrueDepth/Face/Hand/LiDAR resumes immediately
+            if heartClock.isRunning && heartClock.source == .cameraFingerPPG {
+                heartClock.holdAndResumeGestures()
+            }
+        }
     }
 
     private var oledHeaderCard: some View {
@@ -3563,6 +3575,62 @@ private struct HeartRateRackSheet: View {
         .padding(12)
         .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pink.opacity(0.35), lineWidth: 1))
+    }
+
+    private var cameraLensGuideCard: some View {
+        HStack(spacing: 12) {
+            // Simple back-of-iPhone lens diagram showing Main 1× Wide lens (top-left) + Flash
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.white.opacity(0.08))
+                    .frame(width: 56, height: 56)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.22), lineWidth: 1))
+                // Top-left = Main 1x Wide lens (highlighted!)
+                Circle()
+                    .fill(heartClock.fingerDetected ? Color.mint.opacity(0.45) : Color.pink.opacity(0.35))
+                    .frame(width: 20, height: 20)
+                    .overlay(Circle().stroke(heartClock.fingerDetected ? Color.mint : Color.pink, lineWidth: 2))
+                    .offset(x: -12, y: -12)
+                // Bottom-left = Ultra-Wide
+                Circle()
+                    .stroke(Color.white.opacity(0.3), lineWidth: 1.2)
+                    .frame(width: 16, height: 16)
+                    .offset(x: -12, y: 12)
+                // Right-middle = Telephoto
+                Circle()
+                    .stroke(Color.white.opacity(0.3), lineWidth: 1.2)
+                    .frame(width: 16, height: 16)
+                    .offset(x: 13, y: 2)
+                // Top-right = LED Flash
+                Circle()
+                    .fill(Color.yellow.opacity(0.85))
+                    .frame(width: 9, height: 9)
+                    .offset(x: 13, y: -14)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("WHICH LENS TO COVER")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .foregroundStyle(.pink)
+                    if heartClock.isRunning {
+                        Text(heartClock.fingerDetected ? "FINGER OK ✓" : "NO FINGER")
+                            .font(.system(size: 9, weight: .black, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(heartClock.fingerDetected ? Color.mint.opacity(0.25) : Color.orange.opacity(0.25), in: Capsule())
+                            .foregroundStyle(heartClock.fingerDetected ? .mint : .orange)
+                    }
+                }
+                Text("Rest your fingertip lightly over the TOP-LEFT Main 1× lens (right next to the glowing yellow flash). Don't press hard — light touch lets blood pulse clearly.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .background(Color.pink.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.pink.opacity(0.30), lineWidth: 0.9))
     }
 
     private var livePulseWaveCard: some View {
