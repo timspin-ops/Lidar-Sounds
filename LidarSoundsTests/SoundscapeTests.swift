@@ -825,6 +825,7 @@ final class SoundscapeTests: XCTestCase {
         config.mode = .expression
         config.autoEvolveHarmony = false
         config.synthVoices[0].engine = .ambientPad
+		config.synthVoices[0].magicArpeggiatorEnabled = true
         config.synthVoices[0].expressionGate = .leftEye
         config.synthVoices[0].expressionGateWhenAbove = true
         config.synthVoices[0].expressionGateThreshold = 0.6
