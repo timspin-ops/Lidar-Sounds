@@ -392,7 +392,7 @@ enum SoundscapeMappingBuilder {
         return (
             frequencyHz,
             gainScale,
-            gainScale > 0.001 ? stepID : nil,
+            gainScale > 0.001 ? stepID : (selectedVoiceCountForSwap(config) > 1 ? stepID : nil),
             stepEval.cutoffHz,
             stepEval.resonance,
             stepEval.glideRate,
