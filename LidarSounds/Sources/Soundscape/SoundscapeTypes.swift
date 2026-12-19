@@ -279,20 +279,20 @@ enum SoundDestination: String, CaseIterable, Identifiable, Hashable, Sendable {
 struct ArpeggiatorConfig: Equatable, Sendable {
     var enabled: Bool = false
     var interplayEnabled: Bool = false
-    var pattern: ArpPattern = .tranceGate
+    var pattern: ArpPattern = .acid303
     var noteCount: Int = 4
     var soundDestination: SoundDestination = .all
-    var bpm: Float = 130.0
+    var bpm: Float = 128.0
     var engine: SynthEngineType = .analogSynth
-    var volume: Float = 0.72
-    var filterSweepRateHz: Float = 0.14
-    var filterSweepDepth: Float = 0.22
-    var filterResonance: Float = 0.26
-    var filterCutoffHz: Float = 460.0
-    var octaveSpan: Int = 1
-    var acidSlideEnabled: Bool = false
-    var evolveAmount: Float = 0.0
-    var swing: Float = 0.04
+    var volume: Float = 0.78
+    var filterSweepRateHz: Float = 0.06
+    var filterSweepDepth: Float = 0.72
+    var filterResonance: Float = 0.56
+    var filterCutoffHz: Float = 520.0
+    var octaveSpan: Int = 2
+    var acidSlideEnabled: Bool = true
+    var evolveAmount: Float = 0.85
+    var swing: Float = 0.08
 }
 
 struct SynthVoiceConfig: Identifiable, Equatable, Sendable {
@@ -436,8 +436,12 @@ enum ArpeggiatorEngine {
         let barIndex = stepInt / 16
         let evolve = max(0, min(1, config.evolveAmount))
 
-        // Generative bar mutation offset when evolving
-        let barShift = evolve > 0.15 ? ([0, 1, 0, 2, 1, 3, 0, 2][barIndex % 8]) : 0
+        // Generative high-development bar mutation offset when evolving
+        let evolveShiftPattern = [0, 1, 3, 2, 4, 1, 5, 2, 0, 3, 6, 4, 2, 5, 1, 3]
+        let barShift = evolve > 0.15
+            ? (evolve > 0.55 ? evolveShiftPattern[barIndex % evolveShiftPattern.count] : [0, 1, 0, 2, 1, 3, 0, 2][barIndex % 8])
+            : 0
+        let octaveJump = (evolve > 0.65 && (barIndex % 4 == 3) && (step16 % 4 == 2)) ? 1 : 0
 
         let patterns = ArpPattern.allCases
         let basePatIdx = patterns.firstIndex(of: config.pattern) ?? 0
@@ -528,28 +532,38 @@ enum ArpeggiatorEngine {
             noteIdx = (noteIdx + voiceIndex) % len
         }
 
-        // Smooth rhythmic filter contour (warm analog sweep, never harsh)
-        let lfo = 0.5 + 0.5 * Float(sin(2.0 * Double.pi * Double(max(0.05, config.filterSweepRateHz)) * timestamp))
-        let sweepNorm = max(0, min(1, lfo * config.filterSweepDepth + max(0, min(1, motionMod)) * 0.30 + max(0, min(1, expressionMod)) * 0.35))
-        let baseCut = max(160.0, min(4200.0, config.filterCutoffHz))
-        let accentBoost: Float = isAccent ? 920.0 : 0.0
-        let cutoffHz = min(5600.0, baseCut + powf(sweepNorm, 1.5) * 2400.0 + accentBoost)
-        let resonance = min(0.74, max(0.08, config.filterResonance + (isAccent ? 0.12 : 0.0)))
+        // High-development variation: occasional extra accent/slide & motif inversion on phrase boundaries
+        if evolve > 0.60 && (barIndex % 2 == 1) && (step16 == 10 || step16 == 14) {
+            noteIdx = (len - 1 - noteIdx + barShift) % max(1, len)
+            isAccent = true
+            isSlide = config.acidSlideEnabled
+        }
+
+        // Slow creeping 303-style dual-LFO filter sweep (slow phrase creep + rhythmic breathing)
+        let fastLfo = 0.5 + 0.5 * Float(sin(2.0 * Double.pi * Double(max(0.03, config.filterSweepRateHz)) * timestamp))
+        let slowCreep = 0.5 + 0.5 * Float(sin(2.0 * Double.pi * 0.022 * timestamp - Double.pi * 0.5))
+        let creepContour = slowCreep * 0.62 + fastLfo * 0.38
+        let sweepNorm = max(0, min(1, creepContour * config.filterSweepDepth + max(0, min(1, motionMod)) * 0.32 + max(0, min(1, expressionMod)) * 0.42))
+        let baseCut = max(140.0, min(4800.0, config.filterCutoffHz))
+        let accentBoost: Float = isAccent ? (1150.0 + config.filterResonance * 1450.0) : 0.0
+        let cutoffHz = min(7600.0, baseCut + powf(sweepNorm, 1.35) * 3800.0 + accentBoost)
+        let resonance = min(0.90, max(0.08, config.filterResonance + (isAccent ? 0.16 : 0.0) + slowCreep * 0.08))
 
         let gateGain: Float
         if isRest {
             gateGain = 0.04
         } else if isSlide {
-            gateGain = config.volume * 0.88
+            gateGain = config.volume * 0.92
         } else {
-            let punch: Float = isAccent ? 1.0 : 0.78
-            gateGain = config.volume * punch * max(0.18, expf(-stepFrac * 2.5))
+            let punch: Float = isAccent ? 1.05 : 0.78
+            gateGain = config.volume * punch * max(0.18, expf(-stepFrac * 2.4))
         }
 
-        let glideRate: Float = isSlide ? 0.0035 : 1.0
+        let glideRate: Float = isSlide ? 0.0028 : 1.0
+        let finalFreq = notes[noteIdx] * (octaveJump > 0 ? 2.0 : 1.0)
 
         return ArpStepEvaluation(
-            frequencyHz: notes[noteIdx],
+            frequencyHz: min(2600.0, finalFreq),
             cutoffHz: cutoffHz,
             resonance: resonance,
             stepIndex: UInt32(truncatingIfNeeded: stepInt &+ 1),
@@ -874,9 +888,9 @@ struct AudioEffectSlot: Equatable, Sendable {
 
 /// Fixed-layout value type (zero heap allocations) so it can cross the audio lock safely.
 struct AudioEffectsRack: Equatable, Sendable {
-    var reverb = AudioEffectSlot(enabled: true, amount: 0.72, motionMod: 0.25)
-    var delay = AudioEffectSlot(enabled: false, amount: 0.28, motionMod: 0.25)
-    var echo = AudioEffectSlot(enabled: true, amount: 0.62, motionMod: 0.25)
+    var reverb = AudioEffectSlot(enabled: true, amount: 0.86, motionMod: 0.28)
+    var delay = AudioEffectSlot(enabled: false, amount: 0.36, motionMod: 0.28)
+    var echo = AudioEffectSlot(enabled: true, amount: 0.76, motionMod: 0.30)
     var chorus = AudioEffectSlot(enabled: true, amount: 0.34, motionMod: 0.20)
     var flanger = AudioEffectSlot(enabled: false, amount: 0.25, motionMod: 0.50)
     var phaser = AudioEffectSlot(enabled: false, amount: 0.32, motionMod: 0.55)

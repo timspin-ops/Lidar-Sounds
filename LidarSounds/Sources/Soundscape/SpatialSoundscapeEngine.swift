@@ -1135,7 +1135,22 @@ enum SoundscapeMappingBuilder {
                 ? max(-0.85, min(0.85, (angles.rightArmToBodyDeg - angles.leftArmToBodyDeg) / 95.0))
                 : max(-0.85, min(0.85, activeExpr.headTilt * 0.45 + yaw * 0.50))
 
-            // Voice 0: Warm low-cutoff evolving chord foundation pad
+            // Deadpan-to-Drop EDM curve: neutral face delivers a solid 303/EDM baseline;
+            // any facial or head deviation builds tension and opens into a full drop.
+            let rawDeviation = max(
+                mouth * 1.15,
+                max(smile, frown) * 0.95,
+                brow * 0.90,
+                max(abs(pitch), abs(yaw)) * 0.85,
+                abs(activeExpr.headTilt) * 0.70,
+                armLiftNorm * 0.90
+            )
+            let faceDeviation = max(0.0, min(1.0, rawDeviation))
+            let buildCurve = powf(faceDeviation, 1.35)
+            let dropBoost = max(0.0, min(1.0, (faceDeviation - 0.60) / 0.40))
+            let dropCurve = dropBoost * dropBoost
+
+            // Voice 0: Solid EDM chord foundation pad (always present at deadpan, swells on build/drop)
             let voice0Config = config.synthVoices[0]
             let padFreq = configuredVoiceFrequency(
                 HarmonicProgressionEngine.chordFrequency(chord: chord, degreeIndex: 0, octave: 2),
@@ -1147,13 +1162,13 @@ enum SoundscapeMappingBuilder {
             v0.active = voice0Config.enabled && expressionGateIsOpen(for: voice0Config, state: activeExpr)
             v0.engine = voice0Config.engine
             v0.frequencyHz = padFreq
-            v0.gain = min(0.55, (0.12 + mouth * 0.36 + smile * 0.16 + brow * 0.14 + armLiftNorm * 0.16) * presence * voice0Config.volume)
-            v0.cutoffHz = 190.0 + powf(mouth, 1.2) * 4400.0 + brow * 1400.0 + max(0, pitch) * 900.0 + activeExpr.armSpread * 1600.0 + armLiftNorm * 1200.0
-            v0.resonance = 0.08 + elbowSharpness * 0.28 + abs(yaw) * 0.10
-            v0.timbre = max(0.15, min(0.95, 0.24 + mouth * 0.48 + smile * 0.22 + abs(pitch) * 0.14 + armLiftNorm * 0.16))
+            v0.gain = min(0.72, (0.42 + buildCurve * 0.24 + dropCurve * 0.14) * presence * max(0.45, voice0Config.volume * 1.45))
+            v0.cutoffHz = 520.0 + buildCurve * 2600.0 + dropCurve * 2200.0 + max(0, pitch) * 700.0 + activeExpr.armSpread * 1200.0
+            v0.resonance = min(0.84, 0.34 + buildCurve * 0.28 + elbowSharpness * 0.18 + dropCurve * 0.10)
+            v0.timbre = max(0.28, min(0.98, 0.40 + buildCurve * 0.38 + dropCurve * 0.20 + smile * 0.12))
             v0.pan = stanceAsymPan * 0.55
-            v0.pitchGlideRate = 0.0003
-            v0.releaseRate = 0.00006
+            v0.pitchGlideRate = 0.00035
+            v0.releaseRate = 0.00008
             packet[0] = v0
 
             // Voice 1: Expressive Vocal Choir / Stance & Vertical Reach Lead
@@ -1190,15 +1205,17 @@ enum SoundscapeMappingBuilder {
             let voice1Config = config.synthVoices[1]
             v1.active = voice1Config.enabled
                 && expressionGateIsOpen(for: voice1Config, state: activeExpr)
-            let rearBoost: Float = activeExpr.source == .rearPerson ? (0.38 + reach * 0.28 + activeExpr.bodyEnergy * 0.22) : 0
-            let horizFilter = activeExpr.source == .rearPerson ? (360.0 + horizNorm * 5800.0 + reach * 1200.0) : 0
+            let rearBoost: Float = activeExpr.source == .rearPerson ? (0.44 + reach * 0.28 + activeExpr.bodyEnergy * 0.22) : 0
+            let horizFilter = activeExpr.source == .rearPerson ? (480.0 + horizNorm * 5800.0 + reach * 1200.0) : 0
+            let baseCutoff: Float = 640.0 + buildCurve * 2800.0 + dropCurve * 2800.0 + max(0, pitch) * 900.0 + armLiftNorm * 1100.0
+            let baseRes: Float = min(0.88, 0.46 + buildCurve * 0.24 + dropCurve * 0.14 + elbowSharpness * 0.18)
             var mod = GestureModState(
-                cutoffHz: max(horizFilter, 190.0 + powf(mouth, 1.25) * 6400.0 + brow * 1500.0 + max(0, pitch) * 1100.0 + armLiftNorm * 1400.0),
-                gain: min(0.85, max(rearBoost, (0.08 + mouth * 0.64 + brow * 0.18 + smile * 0.14 + armLiftNorm * 0.22) * presence)),
-                resonance: 0.08 + elbowSharpness * 0.30 + (activeExpr.source == .rearPerson ? (1.0 - abs(horiz)) * 0.18 : 0),
-                vibrato: min(0.95, activeExpr.bodyEnergy * 0.45 + smile * 0.25 + elbowSharpness * 0.25 + abs(yaw) * 0.15),
-                echoAmt: packet.effects.echo.amount,
-                reverbAmt: packet.effects.reverb.amount
+                cutoffHz: max(horizFilter, baseCutoff),
+                gain: min(0.94, max(rearBoost, (0.46 + buildCurve * 0.26 + dropCurve * 0.18) * presence)),
+                resonance: max(baseRes, activeExpr.source == .rearPerson ? (0.38 + (1.0 - abs(horiz)) * 0.24) : 0),
+                vibrato: min(0.95, 0.12 + activeExpr.bodyEnergy * 0.42 + smile * 0.22 + elbowSharpness * 0.22 + abs(yaw) * 0.15),
+                echoAmt: max(packet.effects.echo.amount, min(0.92, 0.72 + buildCurve * 0.12 + dropCurve * 0.08)),
+                reverbAmt: max(packet.effects.reverb.amount, min(0.96, 0.84 + buildCurve * 0.07 + dropCurve * 0.05))
             )
 
             if activeExpr.detected && activeExpr.source == .frontTrueDepth {

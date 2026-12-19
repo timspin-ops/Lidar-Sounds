@@ -1607,23 +1607,62 @@ struct SpatialSoundscapeView: View {
                     midiInterface
                 }
             }
-            .padding(11)
+            .padding(12)
         }
-        .frame(maxHeight: verticalSizeClass == .compact ? 245 : 330)
-        .background(.ultraThinMaterial)
-        .background(Color(red: 0.04, green: 0.05, blue: 0.09).opacity(0.68))
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .stroke(
-                    LinearGradient(
-                        colors: [.cyan.opacity(0.45), Color(red: 0.65, green: 0.35, blue: 1.0).opacity(0.4)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.9
-                )
+        .frame(maxHeight: verticalSizeClass == .compact ? 255 : 350)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0.11, green: 0.12, blue: 0.14),
+                    Color(red: 0.06, green: 0.065, blue: 0.08)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
         )
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color.white.opacity(0.14), lineWidth: 1)
+        )
+        .overlay(
+            VStack {
+                HStack {
+                    rackScrewView
+                    Spacer()
+                    rackScrewView
+                }
+                Spacer()
+                HStack {
+                    rackScrewView
+                    Spacer()
+                    rackScrewView
+                }
+            }
+            .padding(6)
+            .allowsHitTesting(false)
+        )
+        .shadow(color: .black.opacity(0.55), radius: 14, y: 6)
+    }
+
+    private var rackScrewView: some View {
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [Color(white: 0.42), Color(white: 0.16)],
+                        center: .topLeading,
+                        startRadius: 0.5,
+                        endRadius: 5
+                    )
+                )
+                .frame(width: 8, height: 8)
+                .overlay(Circle().stroke(Color.black.opacity(0.75), lineWidth: 0.8))
+            Rectangle()
+                .fill(Color.black.opacity(0.65))
+                .frame(width: 5, height: 1)
+                .rotationEffect(.degrees(35))
+        }
     }
 
     private var consoleHandle: some View {
@@ -2039,19 +2078,30 @@ struct SpatialSoundscapeView: View {
     }
 
     private var magicArpeggiatorSection: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Toggle("ARPEGGIATOR", isOn: Binding(
-                get: { engine.arpeggiator.enabled },
-                set: { value in engine.updateArpeggiator { $0.enabled = value } }
-            ))
-                .font(.system(size: 10, weight: .black, design: .monospaced))
-                .tint(.mint)
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(engine.arpeggiator.enabled ? Color(red: 0.25, green: 0.92, blue: 0.55) : Color.white.opacity(0.18))
+                    .frame(width: 7, height: 7)
+                    .shadow(color: engine.arpeggiator.enabled ? Color.green.opacity(0.75) : .clear, radius: 4)
+                Text("TB-303 ARPEGGIATOR / SEQ")
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.88))
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { engine.arpeggiator.enabled },
+                    set: { value in engine.updateArpeggiator { $0.enabled = value } }
+                ))
+                .labelsHidden()
+                .tint(Color(red: 0.25, green: 0.92, blue: 0.55))
+                .scaleEffect(0.82)
+            }
             if engine.arpeggiator.enabled {
                 // Select ANY combination of Sounds 1, 2, 3, 4 for the Arpeggiator
                 HStack(spacing: 6) {
-                    Text("SOUNDS")
+                    Text("CH")
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(.white.opacity(0.55))
                     ForEach(0..<min(4, engine.synthVoices.count), id: \.self) { idx in
                         let selected = engine.synthVoices[idx].magicArpeggiatorEnabled && engine.synthVoices[idx].enabled
                         Button {
@@ -2069,64 +2119,50 @@ struct SpatialSoundscapeView: View {
                                 .font(.system(size: 10, weight: .black, design: .monospaced))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
-                                .background(selected ? Color.mint : Color.white.opacity(0.09), in: Capsule())
-                                .foregroundStyle(selected ? .black : .white)
+                                .background(selected ? Color(red: 0.95, green: 0.62, blue: 0.16) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+                                .overlay(RoundedRectangle(cornerRadius: 5).stroke(selected ? Color.orange.opacity(0.8) : Color.white.opacity(0.14), lineWidth: 0.8))
+                                .foregroundStyle(selected ? .black : .white.opacity(0.82))
                         }
                         .buttonStyle(.plain)
                     }
-                }
-
-                Toggle("Magic Arpeggiator (Swap Selected Sounds)", isOn: Binding(
-                    get: { engine.arpeggiator.interplayEnabled },
-                    set: { value in engine.updateArpeggiator { $0.interplayEnabled = value } }
-                ))
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .tint(.cyan)
-                SelectionListButton(
-                    title: "Arpeggiator pattern",
-                    selection: Binding(
-                        get: { engine.arpeggiator.pattern },
-                        set: { pattern in engine.updateArpeggiator { $0.pattern = pattern } }
-                    ),
-                    options: ArpPattern.allCases,
-                    displayName: \.rawValue
-                ) {
-                    compactSelectorLabel(title: "PATTERN", value: engine.arpeggiator.pattern.rawValue, tint: .mint)
+                    Toggle("SWAP", isOn: Binding(
+                        get: { engine.arpeggiator.interplayEnabled },
+                        set: { value in engine.updateArpeggiator { $0.interplayEnabled = value } }
+                    ))
+                    .font(.system(size: 8.5, weight: .black, design: .monospaced))
+                    .tint(Color(red: 0.25, green: 0.92, blue: 0.55))
+                    .fixedSize()
                 }
 
                 HStack(spacing: 8) {
-                    Text("BPM")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.62))
-                    Slider(value: Binding(
-                        get: { Double(engine.arpeggiator.bpm) },
-                        set: { value in engine.updateArpeggiator { $0.bpm = Float(value) } }
-                    ), in: 55...175)
-                    .tint(.mint)
-                    Text("\(Int(engine.arpeggiator.bpm))")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.mint)
-                        .frame(width: 28, alignment: .trailing)
+                    SelectionListButton(
+                        title: "Arpeggiator pattern",
+                        selection: Binding(
+                            get: { engine.arpeggiator.pattern },
+                            set: { pattern in engine.updateArpeggiator { $0.pattern = pattern } }
+                        ),
+                        options: ArpPattern.allCases,
+                        displayName: \.rawValue
+                    ) {
+                        compactSelectorLabel(title: "PATTERN", value: engine.arpeggiator.pattern.rawValue, tint: Color(red: 0.95, green: 0.62, blue: 0.16))
+                    }
 
-                    Text("OCT")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.62))
                     Picker("Octaves", selection: Binding(
                         get: { engine.arpeggiator.octaveSpan },
                         set: { val in engine.updateArpeggiator { $0.octaveSpan = val } }
                     )) {
-                        Text("1").tag(1)
-                        Text("2").tag(2)
-                        Text("3").tag(3)
+                        Text("1O").tag(1)
+                        Text("2O").tag(2)
+                        Text("3O").tag(3)
                     }
                     .pickerStyle(.segmented)
                     .frame(width: 84)
                 }
 
                 HStack(spacing: 5) {
-                    Text("NOTES")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.62))
+                    Text("STEPS")
+                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.55))
                     ForEach([1, 2, 3, 4, 6, 8], id: \.self) { count in
                         let active = engine.arpeggiator.noteCount == count
                         Button {
@@ -2136,56 +2172,94 @@ struct SpatialSoundscapeView: View {
                                 .font(.system(size: 10, weight: .black, design: .monospaced))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 5)
-                                .foregroundStyle(active ? .black : .white)
-                                .background(active ? Color.cyan : Color.white.opacity(0.09), in: Capsule())
+                                .foregroundStyle(active ? .black : .white.opacity(0.8))
+                                .background(active ? Color(red: 0.25, green: 0.92, blue: 0.55) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
                         }
                         .buttonStyle(.plain)
                     }
                 }
 
-                HStack(spacing: 8) {
-                    Text("CUTOFF")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.62))
-                    Slider(value: Binding(
-                        get: { Double(engine.arpeggiator.filterCutoffHz) },
-                        set: { value in engine.updateArpeggiator { $0.filterCutoffHz = Float(value) } }
-                    ), in: 180...4200)
-                    .tint(.cyan)
-                    Text("\(Int(engine.arpeggiator.filterCutoffHz))")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.cyan)
-                        .frame(width: 34, alignment: .trailing)
-
-                    Text("RES")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.62))
-                    Slider(value: Binding(
-                        get: { Double(engine.arpeggiator.filterResonance) },
-                        set: { value in engine.updateArpeggiator { $0.filterResonance = Float(value) } }
-                    ), in: 0.10...0.84)
-                    .tint(.purple)
-                    Text("\(Int(engine.arpeggiator.filterResonance * 100))%")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.purple)
-                        .frame(width: 28, alignment: .trailing)
+                // Hardware Rotary Dial Bank: 303 Cutoff, Resonance, Slow Creep Depth, Development, BPM
+                HStack(spacing: 6) {
+                    SynthRotaryDial(
+                        title: "BPM",
+                        value: Binding(
+                            get: { engine.arpeggiator.bpm },
+                            set: { v in engine.updateArpeggiator { $0.bpm = v } }
+                        ),
+                        range: 60...175,
+                        defaultValue: 128,
+                        accent: Color(red: 0.25, green: 0.92, blue: 0.55),
+                        display: "\(Int(engine.arpeggiator.bpm))"
+                    )
+                    SynthRotaryDial(
+                        title: "CUTOFF",
+                        value: Binding(
+                            get: { engine.arpeggiator.filterCutoffHz },
+                            set: { v in engine.updateArpeggiator { $0.filterCutoffHz = v } }
+                        ),
+                        range: 140...4800,
+                        defaultValue: 520,
+                        accent: Color(red: 0.96, green: 0.62, blue: 0.16),
+                        display: engine.arpeggiator.filterCutoffHz >= 1000
+                            ? String(format: "%.1fk", engine.arpeggiator.filterCutoffHz / 1000.0)
+                            : "\(Int(engine.arpeggiator.filterCutoffHz))"
+                    )
+                    SynthRotaryDial(
+                        title: "RES",
+                        value: Binding(
+                            get: { engine.arpeggiator.filterResonance },
+                            set: { v in engine.updateArpeggiator { $0.filterResonance = v } }
+                        ),
+                        range: 0.08...0.90,
+                        defaultValue: 0.56,
+                        accent: Color(red: 0.95, green: 0.34, blue: 0.28),
+                        display: "\(Int(engine.arpeggiator.filterResonance * 100))%"
+                    )
+                    SynthRotaryDial(
+                        title: "CREEP",
+                        value: Binding(
+                            get: { engine.arpeggiator.filterSweepDepth },
+                            set: { v in engine.updateArpeggiator { $0.filterSweepDepth = v } }
+                        ),
+                        range: 0...1,
+                        defaultValue: 0.72,
+                        accent: Color(red: 0.98, green: 0.80, blue: 0.22),
+                        display: "\(Int(engine.arpeggiator.filterSweepDepth * 100))%"
+                    )
+                    SynthRotaryDial(
+                        title: "EVOLVE",
+                        value: Binding(
+                            get: { engine.arpeggiator.evolveAmount },
+                            set: { v in engine.updateArpeggiator { $0.evolveAmount = v } }
+                        ),
+                        range: 0...1,
+                        defaultValue: 0.85,
+                        accent: Color(red: 0.36, green: 0.82, blue: 0.92),
+                        display: "\(Int(engine.arpeggiator.evolveAmount * 100))%"
+                    )
                 }
+                .padding(.top, 2)
+                .frame(maxWidth: .infinity)
 
-                HStack(spacing: 8) {
-                    Text("EVOLVE")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.62))
-                    Slider(value: Binding(
-                        get: { Double(engine.arpeggiator.evolveAmount) },
-                        set: { value in engine.updateArpeggiator { $0.evolveAmount = Float(value) } }
-                    ), in: 0...1)
-                    .tint(.mint)
-                }
+                Toggle("ACID SLIDE", isOn: Binding(
+                    get: { engine.arpeggiator.acidSlideEnabled },
+                    set: { value in engine.updateArpeggiator { $0.acidSlideEnabled = value } }
+                ))
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .tint(Color(red: 0.96, green: 0.62, blue: 0.16))
             }
         }
-        .padding(9)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.mint.opacity(0.28), lineWidth: 0.8))
+        .padding(10)
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.14, green: 0.15, blue: 0.17), Color(red: 0.09, green: 0.10, blue: 0.12)],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: RoundedRectangle(cornerRadius: 8)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.14), lineWidth: 0.9))
     }
 
     private var handCalibrationPanel: some View {
@@ -2825,40 +2899,78 @@ struct SpatialSoundscapeView: View {
 
     private var effectsRackSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("REAL-TIME MOTION FX RACK (10 PROCESSORS)")
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
+            Text("OUTBOARD FX RACK (10 UNITS)")
+                .font(.system(size: 9, weight: .black, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.55))
 
-            ForEach(AudioEffectID.allCases) { fxID in
-                let binding = Binding<AudioEffectSlot>(
-                    get: { engine.effects[fxID] },
-                    set: { engine.effects[fxID] = $0 }
-                )
-                VStack(spacing: 4) {
-                    HStack {
-                        Toggle(fxID.rawValue, isOn: binding.enabled)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                            .tint(.cyan)
-                    }
-                    if binding.wrappedValue.enabled {
-                        HStack(spacing: 8) {
-                            Text("WET")
-                                .font(.system(size: 9, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.6))
-                            Slider(value: binding.amount, in: 0...1)
-                                .tint(.cyan)
-                            Text("MOD")
-                                .font(.system(size: 9, design: .monospaced))
-                                .foregroundStyle(.orange.opacity(0.85))
-                            Slider(value: binding.motionMod, in: 0...1)
-                                .tint(.orange)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                ForEach(AudioEffectID.allCases) { fxID in
+                    let binding = Binding<AudioEffectSlot>(
+                        get: { engine.effects[fxID] },
+                        set: { engine.effects[fxID] = $0 }
+                    )
+                    let isOn = binding.wrappedValue.enabled
+                    VStack(spacing: 7) {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(isOn ? Color(red: 0.96, green: 0.62, blue: 0.16) : Color.white.opacity(0.16))
+                                .frame(width: 6, height: 6)
+                                .shadow(color: isOn ? Color.orange.opacity(0.8) : .clear, radius: 3)
+                            Text(fxID.rawValue.uppercased())
+                                .font(.system(size: 8.5, weight: .black, design: .monospaced))
+                                .foregroundStyle(isOn ? .white : .white.opacity(0.45))
+                                .lineLimit(1)
+                            Spacer()
+                            Button {
+                                binding.wrappedValue.enabled.toggle()
+                            } label: {
+                                Text(isOn ? "IN" : "BYP")
+                                    .font(.system(size: 7.5, weight: .black, design: .monospaced))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(isOn ? Color(red: 0.96, green: 0.62, blue: 0.16) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
+                                    .foregroundStyle(isOn ? .black : .white.opacity(0.55))
+                            }
+                            .buttonStyle(.plain)
                         }
+
+                        HStack(spacing: 10) {
+                            SynthRotaryDial(
+                                title: "WET",
+                                value: binding.amount,
+                                range: 0...1,
+                                defaultValue: fxID == .reverb ? 0.86 : (fxID == .echo ? 0.76 : 0.35),
+                                accent: Color(red: 0.96, green: 0.62, blue: 0.16),
+                                size: 42,
+                                display: "\(Int(binding.wrappedValue.amount * 100))%"
+                            )
+                            SynthRotaryDial(
+                                title: "MOD",
+                                value: binding.motionMod,
+                                range: 0...1,
+                                defaultValue: 0.25,
+                                accent: Color(red: 0.25, green: 0.92, blue: 0.55),
+                                size: 42,
+                                display: "\(Int(binding.wrappedValue.motionMod * 100))%"
+                            )
+                        }
+                        .opacity(isOn ? 1.0 : 0.42)
+                        .allowsHitTesting(isOn)
                     }
+                    .padding(8)
+                    .background(
+                        LinearGradient(
+                            colors: [Color(red: 0.14, green: 0.15, blue: 0.17), Color(red: 0.08, green: 0.09, blue: 0.11)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        in: RoundedRectangle(cornerRadius: 7)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7)
+                            .stroke(isOn ? Color.orange.opacity(0.32) : Color.white.opacity(0.11), lineWidth: 0.8)
+                    )
                 }
-                .padding(8)
-                .background(Color.white.opacity(0.06))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
             }
         }
     }
@@ -3836,5 +3948,124 @@ private struct HeartRateRackSheet: View {
         }
         .padding(10)
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+    }
+}
+
+// MARK: - Hardware Rack-Mount Rotary Dial
+
+private struct SynthRotaryDial: View {
+    let title: String
+    @Binding var value: Float
+    let range: ClosedRange<Float>
+    let defaultValue: Float
+    var accent: Color = Color(red: 0.96, green: 0.62, blue: 0.16)
+    var size: CGFloat = 46
+    let display: String
+
+    @State private var dragStartValue: Float? = nil
+
+    private var normalized: Double {
+        let span = max(0.0001, range.upperBound - range.lowerBound)
+        return Double(max(0, min(1, (value - range.lowerBound) / span)))
+    }
+
+    private var knobAngle: Angle {
+        .degrees(-135.0 + normalized * 270.0)
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            ZStack {
+                // Engraved detent tick ring
+                ForEach(0..<11, id: \.self) { i in
+                    Rectangle()
+                        .fill(Double(i) / 10.0 <= normalized + 0.01 ? accent.opacity(0.85) : Color.white.opacity(0.22))
+                        .frame(width: i == 0 || i == 5 || i == 10 ? 1.5 : 1.0, height: i == 0 || i == 5 || i == 10 ? 4.5 : 3.0)
+                        .offset(y: -(size * 0.52))
+                        .rotationEffect(.degrees(-135.0 + Double(i) * 27.0))
+                }
+
+                // Recessed LED collar background track
+                Circle()
+                    .trim(from: 0.125, to: 0.875)
+                    .stroke(Color.black.opacity(0.65), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                    .rotationEffect(.degrees(90))
+                    .frame(width: size * 0.86, height: size * 0.86)
+
+                // Active LED collar arc
+                Circle()
+                    .trim(from: 0.125, to: 0.125 + 0.75 * normalized)
+                    .stroke(accent, style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                    .rotationEffect(.degrees(90))
+                    .frame(width: size * 0.86, height: size * 0.86)
+                    .shadow(color: accent.opacity(0.55), radius: 2.5)
+
+                // Outer knurled metal skirt
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [Color(white: 0.28), Color(white: 0.08)],
+                            center: .topLeading,
+                            startRadius: 2,
+                            endRadius: size * 0.55
+                        )
+                    )
+                    .frame(width: size * 0.68, height: size * 0.68)
+                    .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
+                    .shadow(color: .black.opacity(0.75), radius: 3, y: 2)
+
+                // Top anodized cap + crisp indicator notch
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(white: 0.22), Color(white: 0.11)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(width: size * 0.54, height: size * 0.54)
+                    .overlay(
+                        VStack {
+                            Capsule()
+                                .fill(accent)
+                                .frame(width: 2.2, height: size * 0.18)
+                                .padding(.top, 2.5)
+                            Spacer()
+                        }
+                        .rotationEffect(knobAngle)
+                    )
+            }
+            .frame(width: size * 1.08, height: size * 1.08)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        if dragStartValue == nil {
+                            dragStartValue = value
+                        }
+                        let start = dragStartValue ?? value
+                        let span = range.upperBound - range.lowerBound
+                        let delta = Float(-gesture.translation.height / 130.0) * span
+                        value = max(range.lowerBound, min(range.upperBound, start + delta))
+                    }
+                    .onEnded { _ in
+                        dragStartValue = nil
+                    }
+            )
+            .onTapGesture(count: 2) {
+                value = max(range.lowerBound, min(range.upperBound, defaultValue))
+            }
+
+            Text(title)
+                .font(.system(size: 7.5, weight: .black, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.62))
+                .lineLimit(1)
+            Text(display)
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
