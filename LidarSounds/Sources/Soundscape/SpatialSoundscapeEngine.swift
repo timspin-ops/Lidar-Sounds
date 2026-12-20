@@ -678,7 +678,7 @@ enum SoundscapeMappingBuilder {
                 let sizeNorm = max(0, min(1, activeHand.handSize))
 
                 var mod = GestureModState(
-                    cutoffHz: 300.0 + heightNorm * 1800.0 + activeHand.pinchOpenness * 600.0,
+                    cutoffHz: 220.0 + powf(max(0, min(1, activeHand.pinchOpenness)), 1.35) * 5800.0 + heightNorm * 1200.0,
                     gain: max(0.08, min(0.92, volumeNorm * 0.92)),
                     resonance: config.thereminResonance,
                     vibrato: min(1.35, activeHand.velocity * 0.42),
@@ -1259,8 +1259,11 @@ enum SoundscapeMappingBuilder {
                     mod: &mod,
                     routedChanges: &routedGestureChanges
                 )
-                // If hands enter Face mode, blend hand fingers & height directly into synth expression
+                // If hands enter Face mode, blend thumb-index pinch -> Cutoff, fingers, and height into synth expression
                 if hands.handCount > 0 && hands.primaryHand.detected {
+                    let pinch = max(0, min(1, hands.primaryHand.pinchOpenness))
+                    let pinchCutoff = 220.0 + powf(pinch, 1.35) * 6200.0
+                    mod.cutoffHz = max(mod.cutoffHz, pinchCutoff)
                     let fingerNorm = Float(hands.primaryHand.fingerCount) / 5.0
                     applyGestureTarget(config.gestureMapping.fingerCountTarget, value: fingerNorm, mod: &mod)
                     applyGestureTarget(config.gestureMapping.handSizeTarget, value: hands.primaryHand.handSize, mod: &mod)

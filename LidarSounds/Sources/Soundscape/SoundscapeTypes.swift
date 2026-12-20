@@ -277,7 +277,7 @@ enum SoundDestination: String, CaseIterable, Identifiable, Hashable, Sendable {
 }
 
 struct ArpeggiatorConfig: Equatable, Sendable {
-    var enabled: Bool = false
+    var enabled: Bool = true
     var interplayEnabled: Bool = false
     var pattern: ArpPattern = .acid303
     var noteCount: Int = 4
@@ -1109,17 +1109,17 @@ enum GestureEffectTarget: String, CaseIterable, Identifiable, Hashable, Sendable
 struct GestureMappingConfig: Equatable, Sendable {
     // Supplemental hand gestures (distance and height remain pitch and level).
     var fingerCountTarget: GestureEffectTarget = .filterCutoff
-    var handSizeTarget: GestureEffectTarget = .off
+    var handSizeTarget: GestureEffectTarget = .reverb
     var twoHandSpreadTarget: GestureEffectTarget = .off
 
-    // Face gesture mappings (unique defaults: Frown=Cutoff, Smile=Resonance, Brows=Echo/Reverb, Mouth=Pitch/Arp Root)
+    // Face gesture mappings (unique defaults: Head Tilt=Cutoff, Frown=Cutoff, Smile=Resonance, Brows=Echo/Reverb, Mouth=Pitch/Arp Root)
     var mouthOpenTarget: GestureEffectTarget = .pitch
     var smileTarget: GestureEffectTarget = .resonance
     var frownTarget: GestureEffectTarget = .filterCutoff
     var browRaiseTarget: GestureEffectTarget = .echo
     var leftBrowTarget: GestureEffectTarget? = .echo
     var rightBrowTarget: GestureEffectTarget? = .reverb
-    var headTiltTarget: GestureEffectTarget = .vibrato
+    var headTiltTarget: GestureEffectTarget = .filterCutoff
     var eyeOpennessTarget: GestureEffectTarget = .pitch
     var leftEyeTarget: GestureEffectTarget? = nil
     var rightEyeTarget: GestureEffectTarget? = nil

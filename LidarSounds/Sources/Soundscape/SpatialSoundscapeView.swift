@@ -42,6 +42,7 @@ struct SpatialSoundscapeView: View {
     @State private var faceMapperTab: FaceMapperSheet.Tab? = nil
     @State private var showHandCalibrationSheet = false
     @State private var showHeartClockSheet = false
+    @State private var showGestureWizard = false
     @StateObject private var heartClock = HeartRateClockEngine()
 
     var body: some View {
@@ -240,6 +241,11 @@ struct SpatialSoundscapeView: View {
         .sheet(isPresented: $showHeartClockSheet) {
             HeartRateRackSheet(heartClock: heartClock)
                 .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showGestureWizard) {
+            MIDIFaceWizardSheet(engine: engine)
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
     }
@@ -1699,22 +1705,72 @@ struct SpatialSoundscapeView: View {
     }
 
     private var synthInterface: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 11) {
+            // 2035 Active Gesture & Deadpan → Build → Drop Telemetry Bar
+            activeGestureTelemetry2035
+
+            // Quick Instant Vibe Strip (Trance Ambience / 303 Acid / Randomize)
+            HStack(spacing: 6) {
+                Button {
+                    engine.applyVibe(.space)
+                    engine.updateArpeggiator { $0.enabled = true; $0.evolveAmount = 0.85; $0.filterSweepDepth = 0.78 }
+                } label: {
+                    Text("TRANCE")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .foregroundStyle(engine.selectedVibe == .space ? .black : .white.opacity(0.88))
+                        .background(engine.selectedVibe == .space ? Color(red: 0.25, green: 0.92, blue: 0.55) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    engine.applyVibe(.acid)
+                    engine.updateArpeggiator { $0.enabled = true; $0.pattern = .acid303; $0.acidSlideEnabled = true; $0.filterResonance = 0.68 }
+                } label: {
+                    Text("303 ACID")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .foregroundStyle(engine.selectedVibe == .acid ? .black : .white.opacity(0.88))
+                        .background(engine.selectedVibe == .acid ? Color(red: 0.96, green: 0.62, blue: 0.16) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    engine.randomizeSetup()
+                    engine.updateArpeggiator { $0.enabled = true; $0.evolveAmount = 0.85 }
+                } label: {
+                    Label("RANDOM", systemImage: "shuffle")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .foregroundStyle(.black)
+                        .background(Color(red: 0.98, green: 0.72, blue: 0.24), in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Live Hand Pinch → Cutoff & Finger Count Strip (Auto-Default Hand Size)
+            handPinchTelemetryStrip
+
             HStack {
                 Text("SOUND CHARACTER")
-                    .font(.system(size: 12, weight: .black, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.55))
                 Spacer()
                 Button {
-                    faceMapperTab = .synth
+                    showGestureWizard = true
                 } label: {
-                    Label("FACE MAP", systemImage: "face.smiling.inverse")
-                        .font(.system(size: 10, weight: .black, design: .monospaced))
-                        .foregroundStyle(.cyan)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.cyan.opacity(0.14), in: Capsule())
+                    Label("FACE WIZARD", systemImage: "wand.and.stars")
+                        .font(.system(size: 9.5, weight: .black, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.25, green: 0.92, blue: 0.55))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color(red: 0.25, green: 0.92, blue: 0.55).opacity(0.14), in: Capsule())
+                        .overlay(Capsule().stroke(Color(red: 0.25, green: 0.92, blue: 0.55).opacity(0.35), lineWidth: 0.8))
                 }
+                .buttonStyle(.plain)
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
@@ -1727,10 +1783,11 @@ struct SpatialSoundscapeView: View {
                             .font(.system(size: 10, weight: .black, design: .monospaced))
                             .lineLimit(1)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .foregroundStyle(active ? .black : .white)
-                            .background(active ? Color.cyan : Color.white.opacity(0.09), in: Capsule())
+                            .padding(.vertical, 7)
+                            .foregroundStyle(active ? .black : .white.opacity(0.85))
+                            .background(active ? Color.white : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -2125,14 +2182,30 @@ struct SpatialSoundscapeView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    Toggle("SWAP", isOn: Binding(
-                        get: { engine.arpeggiator.interplayEnabled },
-                        set: { value in engine.updateArpeggiator { $0.interplayEnabled = value } }
+                    Toggle("ACID SLIDE", isOn: Binding(
+                        get: { engine.arpeggiator.acidSlideEnabled },
+                        set: { value in engine.updateArpeggiator { $0.acidSlideEnabled = value } }
                     ))
                     .font(.system(size: 8.5, weight: .black, design: .monospaced))
-                    .tint(Color(red: 0.25, green: 0.92, blue: 0.55))
+                    .tint(Color(red: 0.96, green: 0.62, blue: 0.16))
                     .fixedSize()
                 }
+
+                // Clean 8-step live sequencer indicator (replaces confusing Magic Arp swap)
+                TimelineView(.animation(minimumInterval: 0.06, paused: !engine.arpeggiator.enabled)) { timeline in
+                    let stepsPerSec = max(1.0, Double(engine.arpeggiator.bpm) / 60.0 * 4.0)
+                    let activeStep = Int(timeline.date.timeIntervalSinceReferenceDate * stepsPerSec) % 8
+                    HStack(spacing: 4) {
+                        ForEach(0..<8, id: \.self) { step in
+                            let isCurrent = activeStep == step
+                            RoundedRectangle(cornerRadius: 2.5)
+                                .fill(isCurrent ? Color(red: 0.25, green: 0.92, blue: 0.55) : Color.white.opacity(0.10))
+                                .frame(height: 6)
+                                .shadow(color: isCurrent ? Color(red: 0.25, green: 0.92, blue: 0.55).opacity(0.75) : .clear, radius: 4)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
 
                 HStack(spacing: 8) {
                     SelectionListButton(
@@ -2443,21 +2516,37 @@ struct SpatialSoundscapeView: View {
             .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.mint.opacity(0.25), lineWidth: 0.8))
 
-            // Primary Rack Action Keys
+            // Primary Rack Action Keys — 1-Gesture-at-a-Time Wizard + Full Rack
             HStack(spacing: 6) {
+                Button {
+                    showGestureWizard = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "wand.and.stars")
+                        Text("ADD GESTURE (STEP-BY-STEP)")
+                    }
+                    .font(.system(size: 9.5, weight: .black, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(Color(red: 0.25, green: 0.92, blue: 0.55).opacity(0.20), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(red: 0.25, green: 0.92, blue: 0.55), lineWidth: 1.0))
+                    .foregroundStyle(Color(red: 0.25, green: 0.92, blue: 0.55))
+                }
+                .buttonStyle(.plain)
+
                 Button {
                     faceMapperTab = .midi
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: "dial.high.fill")
-                        Text("OPEN RACK & MIXER (\(externalOutput.rules.filter(\.enabled).count))")
+                        Text("RACK (\(externalOutput.rules.filter(\.enabled).count))")
                     }
-                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(Color.cyan.opacity(0.22), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.cyan, lineWidth: 1.1))
-                    .foregroundStyle(.cyan)
+                    .font(.system(size: 9.5, weight: .black, design: .monospaced))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.22), lineWidth: 0.9))
+                    .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
 
@@ -3730,36 +3819,71 @@ private struct HeartRateRackSheet: View {
     }
 
     private var livePulseWaveCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("LIVE PULSE SIGNAL")
+        let isRecordingBeats = heartClock.isRunning && heartClock.fingerDetected && heartClock.detectedBeatsCount > 0
+        let statusLabel: String = {
+            if heartClock.hasLiveReading { return "LOCKED • \(Int(heartClock.liveBPM.rounded())) BPM" }
+            if isRecordingBeats { return "RECORDING • \(heartClock.detectedBeatsCount) BEATS" }
+            if heartClock.fingerDetected { return "SENSING PULSE..." }
+            return "PLACE FINGER ON LENS"
+        }()
+        let statusColor: Color = heartClock.hasLiveReading
+            ? Color(red: 0.25, green: 0.92, blue: 0.55)
+            : (isRecordingBeats ? Color(red: 0.98, green: 0.72, blue: 0.24) : .pink)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(heartClock.beatFlash ? Color.white : statusColor)
+                    .frame(width: 7, height: 7)
+                    .scaleEffect(heartClock.beatFlash ? 1.45 : 1.0)
+                    .animation(.easeOut(duration: 0.09), value: heartClock.beatFlash)
+                Text("LIVE PULSE TELEMETRY")
                     .font(.system(size: 9, weight: .black, design: .monospaced))
-                    .foregroundStyle(.pink)
+                    .foregroundStyle(.white.opacity(0.68))
                 Spacer()
-                Text(heartClock.hasLiveReading ? "REAL HEARTBEAT LOCKED" : "WAITING FOR REAL BEATS...")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(heartClock.hasLiveReading ? .mint : .orange)
+                Text(statusLabel)
+                    .font(.system(size: 9, weight: .black, design: .monospaced))
+                    .foregroundStyle(statusColor)
             }
             GeometryReader { g in
                 let pts = heartClock.pulseWaveform
                 let w = max(1, g.size.width)
                 let h = max(1, g.size.height)
-                Path { p in
-                    guard pts.count > 1 else { return }
-                    for i in pts.indices {
-                        let x = w * CGFloat(i) / CGFloat(pts.count - 1)
-                        let y = h * 0.5 - CGFloat(pts[i]) * (h * 0.42)
-                        if i == 0 { p.move(to: CGPoint(x: x, y: y)) }
-                        else { p.addLine(to: CGPoint(x: x, y: y)) }
+                ZStack {
+                    Path { grid in
+                        grid.move(to: CGPoint(x: 0, y: h * 0.5))
+                        grid.addLine(to: CGPoint(x: w, y: h * 0.5))
+                        grid.move(to: CGPoint(x: 0, y: h * 0.25))
+                        grid.addLine(to: CGPoint(x: w, y: h * 0.25))
+                        grid.move(to: CGPoint(x: 0, y: h * 0.75))
+                        grid.addLine(to: CGPoint(x: w, y: h * 0.75))
                     }
+                    .stroke(Color.white.opacity(0.08), lineWidth: 0.6)
+
+                    Path { p in
+                        guard pts.count > 1 else { return }
+                        for i in pts.indices {
+                            let x = w * CGFloat(i) / CGFloat(pts.count - 1)
+                            let y = h * 0.5 - CGFloat(pts[i]) * (h * 0.44)
+                            if i == 0 { p.move(to: CGPoint(x: x, y: y)) }
+                            else { p.addLine(to: CGPoint(x: x, y: y)) }
+                        }
+                    }
+                    .stroke(
+                        LinearGradient(colors: [.pink, Color(red: 0.25, green: 0.92, blue: 0.55)], startPoint: .leading, endPoint: .trailing),
+                        style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round)
+                    )
+                    .shadow(color: statusColor.opacity(heartClock.beatFlash ? 0.85 : 0.3), radius: heartClock.beatFlash ? 6 : 2)
                 }
-                .stroke(Color.pink, lineWidth: 2)
             }
-            .frame(height: 34)
+            .frame(height: 58)
         }
-        .padding(9)
-        .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.pink.opacity(0.28), lineWidth: 0.8))
+        .padding(10)
+        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(heartClock.beatFlash ? statusColor.opacity(0.85) : Color.white.opacity(0.14), lineWidth: heartClock.beatFlash ? 1.4 : 0.8)
+        )
     }
 
     private var calibrationCard: some View {
@@ -4067,5 +4191,306 @@ private struct SynthRotaryDial: View {
                 .minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - 2035 Spatial Active Gesture Telemetry & Hand Pinch Helpers
+
+extension SpatialSoundscapeView {
+    private var activeGestureTelemetry2035: some View {
+        let e = engine.expressionState
+        let dev = max(
+            e.mouthOpenAmount * 1.15,
+            max(e.smileAmount, e.frownAmount) * 0.95,
+            e.browRaiseAmount * 0.90,
+            max(abs(e.headPitch), abs(e.headYaw)) * 0.85,
+            abs(e.headTilt) * 0.70
+        )
+        let energy = Double(max(0, min(1, dev)))
+        let phaseLabel: String = energy < 0.20 ? "DEADPAN GROOVE" : (energy < 0.60 ? "BUILD" : "DROP")
+        let phaseColor: Color = energy < 0.20
+            ? Color.white.opacity(0.75)
+            : (energy < 0.60 ? Color(red: 0.98, green: 0.72, blue: 0.24) : Color(red: 0.25, green: 0.92, blue: 0.55))
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(e.detected ? phaseColor : Color.white.opacity(0.22))
+                    .frame(width: 6, height: 6)
+                    .shadow(color: e.detected ? phaseColor.opacity(0.85) : .clear, radius: 5)
+                Text(phaseLabel)
+                    .font(.system(size: 9.5, weight: .black, design: .monospaced))
+                    .tracking(0.8)
+                    .foregroundStyle(phaseColor)
+                Spacer()
+                Text("TILT→\(engine.gestureMapping.headTiltTarget.rawValue.uppercased())")
+                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
+            }
+
+            // Sleek 2035 energy bar: Deadpan → Build → Drop
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.08))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.45), Color(red: 0.98, green: 0.72, blue: 0.24), Color(red: 0.25, green: 0.92, blue: 0.55)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(8, geo.size.width * energy))
+                        .animation(.easeOut(duration: 0.12), value: energy)
+                }
+            }
+            .frame(height: 5)
+
+            HStack {
+                Text("DEADPAN")
+                Spacer()
+                Text("BUILD")
+                Spacer()
+                Text("DROP")
+            }
+            .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.38))
+        }
+        .padding(9)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.11), lineWidth: 0.7))
+    }
+
+    private var handPinchTelemetryStrip: some View {
+        let hand = engine.handSnapshot.primaryHand
+        let detected = hand.detected
+        let pinch = max(0, min(1, hand.pinchOpenness))
+        let cutoffHz = Int(220.0 + powf(pinch, 1.35) * 6200.0)
+        let fingers = detected ? hand.fingerCount : 0
+
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("THUMB↔INDEX PINCH")
+                    .font(.system(size: 8, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.52))
+                Text(detected ? "\(Int(pinch * 100))% → \(cutoffHz) Hz" : "AUTO DEFAULT SIZE")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(detected ? Color(red: 0.25, green: 0.92, blue: 0.55) : .white.opacity(0.65))
+            }
+            Spacer()
+            HStack(spacing: 3) {
+                ForEach(1...5, id: \.self) { idx in
+                    Circle()
+                        .fill(idx <= fingers ? Color(red: 0.98, green: 0.72, blue: 0.24) : Color.white.opacity(0.14))
+                        .frame(width: 7, height: 7)
+                }
+            }
+            Text("\(fingers)/5")
+                .font(.system(size: 9, weight: .black, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.75))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(detected ? Color(red: 0.25, green: 0.92, blue: 0.55).opacity(0.35) : Color.white.opacity(0.10), lineWidth: 0.7))
+    }
+}
+
+// MARK: - 1-Page, 1-Gesture-at-a-Time MIDI Face Wizard
+
+private struct MIDIFaceWizardSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var engine: SpatialSoundscapeEngine
+    @State private var stepIndex = 0
+
+    private struct WizardStep: Identifiable {
+        let id: String
+        let title: String
+        let hint: String
+        let icon: String
+    }
+
+    private let steps: [WizardStep] = [
+        WizardStep(id: "headTilt", title: "HEAD TILT", hint: "Tilt your head left or right to bend the sound.", icon: "arrow.left.and.right"),
+        WizardStep(id: "mouth", title: "MOUTH OPEN", hint: "Open your mouth wide to build & drop energy.", icon: "mouth"),
+        WizardStep(id: "smile", title: "SMILE", hint: "Smile smoothly to sweep resonance or shimmer.", icon: "face.smiling"),
+        WizardStep(id: "brow", title: "BROW RAISE", hint: "Lift your eyebrows to wash in long reverb & echo.", icon: "eyebrow")
+    ]
+
+    private let quickTargets: [GestureEffectTarget] = [
+        .filterCutoff, .resonance, .reverb, .echo, .pitch, .arpSpeed, .vibrato, .off
+    ]
+
+    private func liveValue(for id: String) -> Float {
+        let e = engine.expressionState
+        switch id {
+        case "headTilt": return min(1, abs(e.headTilt))
+        case "mouth": return min(1, e.mouthOpenAmount)
+        case "smile": return min(1, e.smileAmount)
+        case "brow": return min(1, e.browRaiseAmount)
+        default: return 0
+        }
+    }
+
+    private func targetBinding(for id: String) -> Binding<GestureEffectTarget> {
+        Binding(
+            get: {
+                switch id {
+                case "headTilt": return engine.gestureMapping.headTiltTarget
+                case "mouth": return engine.gestureMapping.mouthOpenTarget
+                case "smile": return engine.gestureMapping.smileTarget
+                case "brow": return engine.gestureMapping.browRaiseTarget
+                default: return .off
+                }
+            },
+            set: { newTarget in
+                switch id {
+                case "headTilt": engine.gestureMapping.headTiltTarget = newTarget
+                case "mouth": engine.gestureMapping.mouthOpenTarget = newTarget
+                case "smile": engine.gestureMapping.smileTarget = newTarget
+                case "brow":
+                    engine.gestureMapping.browRaiseTarget = newTarget
+                    engine.gestureMapping.leftBrowTarget = newTarget
+                    engine.gestureMapping.rightBrowTarget = newTarget
+                default: break
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        let step = steps[stepIndex]
+        let live = Double(liveValue(for: step.id))
+        let currentTarget = targetBinding(for: step.id).wrappedValue
+
+        NavigationStack {
+            VStack(spacing: 18) {
+                // Step progress header
+                VStack(spacing: 6) {
+                    Text("STEP \(stepIndex + 1) OF \(steps.count)")
+                        .font(.system(size: 11, weight: .black, design: .monospaced))
+                        .tracking(1.2)
+                        .foregroundStyle(Color(red: 0.25, green: 0.92, blue: 0.55))
+                    HStack(spacing: 6) {
+                        ForEach(0..<steps.count, id: \.self) { i in
+                            Capsule()
+                                .fill(i <= stepIndex ? Color(red: 0.25, green: 0.92, blue: 0.55) : Color.white.opacity(0.14))
+                                .frame(height: 4)
+                        }
+                    }
+                }
+                .padding(.top, 8)
+
+                // Focused 2035 gesture sensor card
+                VStack(spacing: 12) {
+                    Image(systemName: step.icon)
+                        .font(.system(size: 38, weight: .light))
+                        .foregroundStyle(live > 0.15 ? Color(red: 0.25, green: 0.92, blue: 0.55) : .white.opacity(0.85))
+                        .scaleEffect(1.0 + live * 0.14)
+                        .animation(.easeOut(duration: 0.12), value: live)
+
+                    Text(step.title)
+                        .font(.system(size: 22, weight: .black, design: .monospaced))
+                        .foregroundStyle(.white)
+
+                    Text(step.hint)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .multilineTextAlignment(.center)
+
+                    // Live test meter
+                    VStack(spacing: 5) {
+                        HStack {
+                            Text("TRY IT NOW")
+                            Spacer()
+                            Text("\(Int(live * 100))%")
+                                .foregroundStyle(Color(red: 0.25, green: 0.92, blue: 0.55))
+                        }
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.55))
+
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.10))
+                                Capsule()
+                                    .fill(Color(red: 0.25, green: 0.92, blue: 0.55))
+                                    .frame(width: max(6, g.size.width * live))
+                                    .animation(.easeOut(duration: 0.1), value: live)
+                            }
+                        }
+                        .frame(height: 8)
+                    }
+                    .padding(.top, 4)
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.14), lineWidth: 1))
+
+                // Simple target buttons
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("MAP THIS GESTURE TO")
+                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.55))
+
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(quickTargets) { target in
+                            let selected = currentTarget == target
+                            Button {
+                                targetBinding(for: step.id).wrappedValue = target
+                            } label: {
+                                Text(target.rawValue.uppercased())
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .foregroundStyle(selected ? .black : .white)
+                                    .background(selected ? Color(red: 0.25, green: 0.92, blue: 0.55) : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                Spacer()
+
+                // Navigation buttons
+                HStack(spacing: 10) {
+                    Button {
+                        if stepIndex > 0 { stepIndex -= 1 } else { dismiss() }
+                    } label: {
+                        Text(stepIndex > 0 ? "BACK" : "CLOSE")
+                            .font(.system(size: 12, weight: .black, design: .monospaced))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        if stepIndex < steps.count - 1 {
+                            stepIndex += 1
+                        } else {
+                            dismiss()
+                        }
+                    } label: {
+                        Text(stepIndex < steps.count - 1 ? "NEXT GESTURE →" : "DONE")
+                            .font(.system(size: 12, weight: .black, design: .monospaced))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(Color(red: 0.25, green: 0.92, blue: 0.55), in: RoundedRectangle(cornerRadius: 10))
+                            .foregroundStyle(.black)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(18)
+            .background(Color(red: 0.06, green: 0.065, blue: 0.08).ignoresSafeArea())
+            .navigationTitle("Add Gesture Control")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .preferredColorScheme(.dark)
     }
 }
